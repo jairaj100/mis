@@ -279,6 +279,9 @@ def run_app(name, content):
     app.clear()
     app["__name__"] = "__main__"
     exec(js.source, app)
+    if "w_divn" in app:
+        app["w_divn"].observe(lambda change: autofill())
+        autofill()
 `;
 
 const $ = id => document.getElementById(id);
@@ -349,6 +352,15 @@ $("issue").onchange = async () => {
     await show(65);
     py.runPython("import pandas");
     await show(80);
+    const add = py.globals.get("add");
+    for (const name of ["RMis.xlsx", "FMis.xlsx"]) {
+      for (const url of [name, "https://raw.githubusercontent.com/jairaj100/mis/main/" + name]) {
+        try {
+          const r = await fetch(url, { cache: "no-store" });
+          if (r.ok) { add(name, new Uint8Array(await r.arrayBuffer()), 0); break; }
+        } catch {}
+      }
+    }
     py.globals.get("start")(file.name, data);
     status.textContent = "";
     const header = document.querySelector(".cr-header");
@@ -369,3 +381,4 @@ $("issue").onchange = async () => {
 </script>
 </body>
 </html>
+
