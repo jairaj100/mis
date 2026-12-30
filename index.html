@@ -21,7 +21,7 @@
   </div>
 </div>
 <div id="root"></div>
-<div id="status" role="status">Loading. The first visit can take a minute.</div>
+<div id="status" role="status"></div>
 
 <script>
   const realFetch = window.fetch.bind(window);
@@ -188,6 +188,9 @@ class Button(Widget):
         def clicked(e):
             if self.el.textContent == "Submit":
                 app["wipe_all_output"]()
+                if not js.passwordOk():
+                    js.document.getElementById("status").textContent = "Wrong password"
+                    return
             js.document.getElementById("status").textContent = "Code Running..."
             js.setTimeout(create_proxy(run), 50)
         self.el.onclick = create_proxy(clicked)
@@ -281,70 +284,88 @@ def run_app(name, content):
 const $ = id => document.getElementById(id);
 const status = $("status");
 
-async function getSource() {
-  try {
-    const r = await fetch("mis.py", { cache: "no-store" });
-    if (r.ok) return await r.text();
-  } catch {}
-  status.textContent = "Choose your mis.py file: ";
-  const picker = Object.assign(document.createElement("input"), { type: "file", accept: ".py" });
-  status.append(picker);
-  return new Promise(done => picker.onchange = () => done(picker.files[0].text()));
+// Password is yyyydd of today's date in India, e.g. 07-Mar-2026 gives 202607
+window.passwordOk = () => {
+  const parts = new Intl.DateTimeFormat("en-GB", { timeZone: "Asia/Kolkata", year: "numeric", day: "2-digit" })
+    .formatToParts(new Date());
+  const get = type => parts.find(p => p.type === type).value;
+  return $("password")?.value.trim() === get("year") + get("day");
+};
+
+// Put the password box in the button row, before Submit
+function addPasswordBox() {
+  const submit = [...document.querySelectorAll("button.jupyter-button")].find(b => b.textContent === "Submit");
+  if (!submit) return;
+  const label = document.createElement("label");
+  label.innerHTML = '<b>Password:</b> <input id="password" type="password" inputmode="numeric" maxlength="6" autocomplete="off" style="width:90px;margin:0 12px 0 6px;">';
+  submit.before(label);
+  submit.parentElement.style.alignItems = "center";
+  $("password").onkeydown = e => { if (e.key === "Enter") submit.click(); };
 }
 
-try {
+async function getSource() {
+  // Same folder first; the GitHub copy also works when index.html is opened from the desktop
+  for (const url of ["mis.py", "https://raw.githubusercontent.com/jairaj100/mis/main/mis.py"]) {
+    try {
+      const r = await fetch(url, { cache: "no-store" });
+      if (r.ok) return await r.text();
+    } catch {}
+  }
+  throw new Error("mis.py could not be read from GitHub. Check your internet connection.");
+}
+
+// Get Python ready quietly while the user chooses the file
+async function prepare() {
   window.source = await getSource();
-  status.textContent = "Loading Python. The first visit can take a minute.";
   const py = await loadPyodide();
   await py.loadPackage(["pandas", "micropip"]);
   await py.pyimport("micropip").install("openpyxl");
   py.runPython(SETUP);
-  status.textContent = "";
-  $("start").hidden = false;
-  // Update the percentage and give the browser time to draw it
-  const show = value => {
-    $("progress").hidden = false;
-    $("bar").value = value;
-    $("percent").textContent = "Loading Issue file: " + value + "%";
-    return new Promise(done => setTimeout(done, 80));
-  };
-  const read = file => new Promise((done, fail) => {
-    const reader = new FileReader();
-    reader.onprogress = e => { if (e.lengthComputable) show(Math.round(40 * e.loaded / e.total)); };
-    reader.onload = () => done(new Uint8Array(reader.result));
-    reader.onerror = () => fail(reader.error);
-    reader.readAsArrayBuffer(file);
-  });
-  $("issue").onchange = async () => {
-    const file = $("issue").files[0];
-    if (!file) return;
-    try {
-      await show(0);
-      const data = await read(file);
-      await show(40);
-      py.runPython("import openpyxl");
-      await show(60);
-      py.runPython("import pandas");
-      await show(80);
-      py.globals.get("start")(file.name, data);
-      await show(100);
-      $("progress").hidden = true;
-      status.textContent = "";
-      const header = document.querySelector(".cr-header");
-      if (header) {
-        const note = Object.assign(document.createElement("small"), { textContent: file.name + " loaded" });
-        note.style.cssText = "float:right;font-size:12px;font-weight:400;";
-        header.append(note);
-        $("start").hidden = true;
-      }
-    } catch (e) {
-      $("progress").hidden = true;
-      status.textContent = "Error: " + e.message.trim().split("\n").pop();
-    }
-  };
-} catch (e) {
-  status.textContent = "Could not load: " + e.message;
+  return py;
 }
+const ready = prepare();
+ready.catch(e => status.textContent = "Could not load: " + e.message);
+
+// Update the percentage and give the browser time to draw it
+const show = value => {
+  $("progress").hidden = false;
+  $("bar").value = value;
+  $("percent").textContent = "Loading Issue file: " + value + "%";
+  return new Promise(done => setTimeout(done, 80));
+};
+
+$("start").hidden = false;
+$("issue").onchange = async () => {
+  const file = $("issue").files[0];
+  if (!file) return;
+  try {
+    status.textContent = "";
+    await show(0);
+    const data = new Uint8Array(await file.arrayBuffer());
+    await show(20);
+    const py = await ready;
+    await show(50);
+    py.runPython("import openpyxl");
+    await show(65);
+    py.runPython("import pandas");
+    await show(80);
+    py.globals.get("start")(file.name, data);
+    status.textContent = "";
+    const header = document.querySelector(".cr-header");
+    if (header) {
+      const note = Object.assign(document.createElement("small"), { textContent: file.name + " loaded" });
+      note.style.cssText = "float:right;font-size:12px;font-weight:400;";
+      header.append(note);
+      $("start").hidden = true;
+    }
+    addPasswordBox();
+    await show(100);
+    $("progress").hidden = true;
+  } catch (e) {
+    $("progress").hidden = true;
+    status.textContent = "Error: " + e.message.trim().split("\n").pop();
+  }
+};
 </script>
 </body>
 </html>
