@@ -16,7 +16,10 @@
 </head>
 <body>
 <div id="status" role="status">Loading. The first visit can take a minute.</div>
-<div id="start" hidden><b>Select Issue.xlsx:</b> <input id="issue" type="file" accept=".xlsx"></div>
+<div id="start" hidden>
+  <p><b>Select folder</b> with your Excel files: <input id="folder" type="file" webkitdirectory></p>
+  <p>Or select only Issue.xlsx: <input id="issue" type="file" accept=".xlsx"></p>
+</div>
 <div id="root"></div>
 
 <script>
@@ -142,6 +145,7 @@ class FileUpload(Widget):
     def __init__(self, accept="", multiple=False, description="", layout=None):
         super().__init__(node("label", "upload"), layout)
         self.value = []
+        self.auto = True
         self.text = node("span")
         inp = node("input")
         inp.type, inp.accept, inp.hidden = "file", accept, True
@@ -158,6 +162,7 @@ class FileUpload(Widget):
         if f:
             def done(data):
                 self.value = [{"name": f.name, "content": data.to_bytes()}]
+                self.auto = False
                 self.fire()
             f.arrayBuffer().then(create_proxy(done))
 
@@ -174,6 +179,8 @@ class Button(Widget):
     def on_click(self, fn):
         def run():
             try:
+                if self.el.textContent == "Submit":
+                    autofill()
                 fn(self)
             finally:
                 js.document.getElementById("status").textContent = ""
@@ -211,6 +218,37 @@ def clear_output(wait=False):
     if stack:
         stack[-1].replaceChildren()
 
+saved = {}
+app = {}
+
+def add(name, data, modified):
+    saved[name] = (data.to_py().tobytes(), modified)
+
+# Newest matching file in the folder, ignoring downloaded reports
+def newest(has, lacks=None):
+    found = [n for n in saved if has in n.upper() and not n.upper().startswith(("MIS_REPORT", "~$"))
+             and not (lacks and lacks in n.upper())]
+    return max(found, key=lambda n: saved[n][1], default=None)
+
+def autofill():
+    divn = app["w_divn"].value
+    if not saved or divn not in ("RMD", "FD"):
+        return
+    mis, trial = ("FMIS", "TFD") if divn == "FD" else ("RMIS", "TRMD")
+    for key, n in (("fu_mis", newest(mis)), ("fu_trial", newest(trial, "P-T")), ("fu_p_trial", newest("P-" + trial))):
+        w = app[key]
+        if w.value and not w.auto:
+            continue
+        w.value = [{"name": n, "content": saved[n][0]}] if n else []
+        w.auto = True
+        w.fire()
+
+def start_folder():
+    n = newest("ISSUE")
+    if not n:
+        raise ValueError("No Issue Excel file was found in that folder.")
+    run_app(n, saved[n][0])
+
 def module(name, **attrs):
     m = types.ModuleType(name)
     m.__dict__.update(attrs)
@@ -226,10 +264,15 @@ module("IPython")
 module("IPython.display", display=display, HTML=HTML, clear_output=clear_output)
 
 def start(name, data):
-    files = types.SimpleNamespace(upload=lambda: {name: data.to_py().tobytes()})
+    run_app(name, data.to_py().tobytes())
+
+def run_app(name, content):
+    files = types.SimpleNamespace(upload=lambda: {name: content})
     module("google", colab=module("google.colab", files=files))
     doc.getElementById("root").replaceChildren()
-    exec(js.source, {"__name__": "__main__"})
+    app.clear()
+    app["__name__"] = "__main__"
+    exec(js.source, app)
 `;
 
 const $ = id => document.getElementById(id);
@@ -255,6 +298,21 @@ try {
   py.runPython(SETUP);
   status.textContent = "";
   $("start").hidden = false;
+  $("folder").onchange = async () => {
+    try {
+      status.textContent = "Reading the folder...";
+      const add = py.globals.get("add");
+      for (const f of $("folder").files) {
+        const topLevel = f.webkitRelativePath.split("/").length === 2;
+        if (topLevel && /(issue|mis|trmd|tfd).*\.xlsx$/i.test(f.name))
+          add(f.name, new Uint8Array(await f.arrayBuffer()), f.lastModified);
+      }
+      py.globals.get("start_folder")();
+      status.textContent = "";
+    } catch (e) {
+      status.textContent = "Error: " + e.message.trim().split("\n").pop();
+    }
+  };
   $("issue").onchange = async () => {
     const file = $("issue").files[0];
     if (!file) return;
