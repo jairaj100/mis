@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MIS-Report : Jairaj Ispat Ltd</title>
+<style>
+  body { margin:0; padding:16px; background:#fff; font-family:'Segoe UI',Arial,sans-serif; font-size:13px; }
+  .box { display:flex; min-width:0; } .hbox { flex-direction:row; flex-wrap:wrap; row-gap:6px; } .vbox { flex-direction:column; }
+  #root { overflow-x:auto; }
+  #status { margin:10px 0; font-weight:600; color:#1e3a8a; }
+  button.jupyter-button, .upload { border:1px solid #cbd5e1; background:#eee; cursor:pointer; display:inline-flex; align-items:center; justify-content:center; }
+  button.primary { background:#2563eb; color:#fff; } button.success { background:#16a34a; color:#fff; } button.danger { background:#dc2626; color:#fff; }
+  .upload { border-radius:8px; }
+</style>
+</head>
+<body>
+<div id="status" role="status">Loading. The first visit can take a minute.</div>
+<div id="start" hidden><b>Select Issue.xlsx:</b> <input id="issue" type="file" accept=".xlsx"></div>
+<div id="root"></div>
+
+<script>
+  const realFetch = window.fetch.bind(window);
+  window.fetch = (input, options) => realFetch(input instanceof URL ? input.href : input, options);
+</script>
+<script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
+<script type="module">
+// Browser versions of the Colab modules, so mis.py runs unchanged
+const SETUP = `
+import sys, types, datetime, itertools, js
+from pyodide.ffi import create_proxy
+
+doc = js.document
+stack = []
+ids = itertools.count()
+
+def node(tag, cls=""):
+    e = doc.createElement(tag)
+    e.className = cls
+    return e
+
+class Layout:
+    def __init__(self, **kw):
+        self.__dict__["css"] = dict(kw)
+        self.__dict__["el"] = None
+    def bind(self, el):
+        self.__dict__["el"] = el
+        for k, v in self.css.items():
+            el.style.setProperty(k.replace("_", "-"), v)
+    def __setattr__(self, k, v):
+        self.css[k] = v
+        self.el.style.setProperty(k.replace("_", "-"), v)
+
+class Widget:
+    def __init__(self, el, layout=None):
+        self.el = el
+        self.layout = layout or Layout()
+        self.layout.bind(el)
+        self.watchers = []
+    def add_class(self, c):
+        self.el.classList.add(c)
+    def observe(self, fn, names=None):
+        self.watchers.append(fn)
+    def fire(self, *a):
+        for fn in self.watchers:
+            fn({"new": self.value})
+
+class Box(Widget):
+    kind = "hbox"
+    def __init__(self, children=(), layout=None):
+        super().__init__(node("div", "box " + self.kind), layout)
+        self.children = children
+    @property
+    def children(self):
+        return self._children
+    @children.setter
+    def children(self, items):
+        self._children = list(items)
+        self.el.replaceChildren(*[c.el for c in self._children])
+
+class HBox(Box): pass
+class VBox(Box): kind = "vbox"
+
+class Html(Widget):
+    def __init__(self, value="", layout=None):
+        super().__init__(node("div"), layout)
+        self.value = value
+    @property
+    def value(self):
+        return self.el.innerHTML
+    @value.setter
+    def value(self, v):
+        self.el.innerHTML = v
+
+class RadioButtons(Widget):
+    def __init__(self, options, value, layout=None):
+        super().__init__(node("div", "widget-radio-box"), layout)
+        self.items = {}
+        name = f"radio{next(ids)}"
+        for o in options:
+            text, val = o if isinstance(o, tuple) else (o, o)
+            label, inp = node("label"), node("input")
+            inp.type, inp.name = "radio", name
+            inp.checked = val == value
+            inp.onchange = create_proxy(self.fire)
+            label.append(inp, text)
+            self.el.append(label)
+            self.items[val] = inp
+    @property
+    def value(self):
+        return next(v for v, i in self.items.items() if i.checked)
+    @value.setter
+    def value(self, v):
+        self.items[v].checked = True
+
+class Field(Widget):
+    def __init__(self, kind, value=None, placeholder="", layout=None):
+        super().__init__(node("input"), layout)
+        self.el.type = kind
+        self.el.onchange = create_proxy(self.fire)
+        self.placeholder = placeholder
+        self.value = value
+    @property
+    def placeholder(self):
+        return self.el.placeholder
+    @placeholder.setter
+    def placeholder(self, v):
+        self.el.placeholder = v
+    @property
+    def value(self):
+        v = self.el.value
+        if self.el.type == "date":
+            return datetime.date.fromisoformat(v) if v else None
+        if self.el.type == "number":
+            return float(v or 0)
+        return v
+    @value.setter
+    def value(self, v):
+        self.el.value = "" if v is None else str(v)
+
+class FileUpload(Widget):
+    def __init__(self, accept="", multiple=False, description="", layout=None):
+        super().__init__(node("label", "upload"), layout)
+        self.value = []
+        self.text = node("span")
+        inp = node("input")
+        inp.type, inp.accept, inp.hidden = "file", accept, True
+        inp.onchange = create_proxy(lambda e: self.pick(inp.files.item(0)))
+        self.el.append(self.text, inp)
+        self.description = description
+    @property
+    def description(self):
+        return self.text.textContent
+    @description.setter
+    def description(self, v):
+        self.text.textContent = v
+    def pick(self, f):
+        if f:
+            def done(data):
+                self.value = [{"name": f.name, "content": data.to_bytes()}]
+                self.fire()
+            f.arrayBuffer().then(create_proxy(done))
+
+class Button(Widget):
+    def __init__(self, description="", button_style="", icon="", layout=None):
+        super().__init__(node("button", "jupyter-button " + button_style), layout)
+        self.el.textContent = description
+    @property
+    def disabled(self):
+        return self.el.disabled
+    @disabled.setter
+    def disabled(self, v):
+        self.el.disabled = v
+    def on_click(self, fn):
+        def run():
+            try:
+                fn(self)
+            finally:
+                js.document.getElementById("status").textContent = ""
+        def clicked(e):
+            js.document.getElementById("status").textContent = "Code Running..."
+            js.setTimeout(create_proxy(run), 50)
+        self.el.onclick = create_proxy(clicked)
+
+class Output(Widget):
+    def __init__(self):
+        super().__init__(node("div"))
+    def __enter__(self):
+        stack.append(self.el)
+    def __exit__(self, *a):
+        stack.pop()
+
+class HTML:
+    def __init__(self, data):
+        self.data = data
+
+def display(obj):
+    target = stack[-1] if stack else doc.getElementById("root")
+    if isinstance(obj, Widget):
+        target.append(obj.el)
+        return
+    box = node("div")
+    box.innerHTML = obj.data
+    target.append(box)
+    for old in list(box.querySelectorAll("script")):
+        new = node("script")
+        new.textContent = old.textContent
+        old.replaceWith(new)
+
+def clear_output(wait=False):
+    if stack:
+        stack[-1].replaceChildren()
+
+def module(name, **attrs):
+    m = types.ModuleType(name)
+    m.__dict__.update(attrs)
+    sys.modules[name] = m
+    return m
+
+module("ipywidgets", Layout=Layout, HBox=HBox, VBox=VBox, HTML=Html, RadioButtons=RadioButtons,
+    FileUpload=FileUpload, Button=Button, Output=Output,
+    DatePicker=lambda layout=None: Field("date", layout=layout),
+    FloatText=lambda value=0.0, layout=None: Field("number", value, layout=layout),
+    Text=lambda value="", placeholder="", layout=None: Field("text", value, placeholder, layout))
+module("IPython")
+module("IPython.display", display=display, HTML=HTML, clear_output=clear_output)
+
+def start(name, data):
+    files = types.SimpleNamespace(upload=lambda: {name: data.to_py().tobytes()})
+    module("google", colab=module("google.colab", files=files))
+    doc.getElementById("root").replaceChildren()
+    exec(js.source, {"__name__": "__main__"})
+`;
+
+const $ = id => document.getElementById(id);
+const status = $("status");
+
+async function getSource() {
+  try {
+    const r = await fetch("mis.py", { cache: "no-store" });
+    if (r.ok) return await r.text();
+  } catch {}
+  status.textContent = "Choose your mis.py file: ";
+  const picker = Object.assign(document.createElement("input"), { type: "file", accept: ".py" });
+  status.append(picker);
+  return new Promise(done => picker.onchange = () => done(picker.files[0].text()));
+}
+
+try {
+  window.source = await getSource();
+  status.textContent = "Loading Python. The first visit can take a minute.";
+  const py = await loadPyodide();
+  await py.loadPackage(["pandas", "micropip"]);
+  await py.pyimport("micropip").install("openpyxl");
+  py.runPython(SETUP);
+  status.textContent = "";
+  $("start").hidden = false;
+  $("issue").onchange = async () => {
+    const file = $("issue").files[0];
+    if (!file) return;
+    try {
+      py.globals.get("start")(file.name, new Uint8Array(await file.arrayBuffer()));
+      status.textContent = "";
+    } catch (e) {
+      status.textContent = "Error: " + e.message.trim().split("\n").pop();
+    }
+  };
+} catch (e) {
+  status.textContent = "Could not load: " + e.message;
+}
+</script>
+</body>
+</html>
