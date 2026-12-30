@@ -238,7 +238,13 @@ def newest(has, lacks=None):
 
 def autofill():
     divn = app["w_divn"].value
-    if not saved or divn not in ("RMD", "FD"):
+    if not saved:
+        return
+    if divn not in ("RMD", "FD"):
+        w = app["fu_mis"]
+        if w.auto:
+            w.value = []
+            w.fire()
         return
     mis, trial = ("FMIS", "TFD") if divn == "FD" else ("RMIS", "TRMD")
     for key, n in (("fu_mis", newest(mis)), ("fu_trial", newest(trial, "P-T")), ("fu_p_trial", newest("P-" + trial))):
@@ -280,8 +286,20 @@ def run_app(name, content):
     app["__name__"] = "__main__"
     exec(js.source, app)
     if "w_divn" in app:
-        app["w_divn"].observe(lambda change: autofill())
-        autofill()
+        original = app["sync_mis_and_prev_controls"]
+        def sync():
+            original()
+            row = app["row_prod"]
+            if app["w_sort"].value == "SEARCH" and app["w_find"].value != "MIS":
+                row.children = [*row.children, app["fu_mis"], app["lbl_mis_badge"]]
+            autofill()
+        app["sync_mis_and_prev_controls"] = sync
+
+        def divn_changed(change):
+            app["fu_mis"].auto = True
+            autofill()
+        app["w_divn"].observe(divn_changed)
+        sync()
 `;
 
 const $ = id => document.getElementById(id);
@@ -381,4 +399,3 @@ $("issue").onchange = async () => {
 </script>
 </body>
 </html>
-
