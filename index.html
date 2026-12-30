@@ -15,7 +15,11 @@
 </style>
 </head>
 <body>
-<div id="start" hidden><b>Select Issue.xlsx:</b> <input id="issue" type="file" accept=".xlsx"></div>
+<div id="start" hidden><b>Select Issue.xlsx:</b> <input id="issue" type="file" accept=".xlsx">
+  <div id="progress" role="status" hidden style="margin-top:8px;font-weight:600;color:#1e3a8a;">
+    <span id="percent"></span><br><progress id="bar" max="100" style="width:320px;max-width:100%;"></progress>
+  </div>
+</div>
 <div id="root"></div>
 <div id="status" role="status">Loading. The first visit can take a minute.</div>
 
@@ -297,11 +301,34 @@ try {
   py.runPython(SETUP);
   status.textContent = "";
   $("start").hidden = false;
+  // Update the percentage and give the browser time to draw it
+  const show = value => {
+    $("progress").hidden = false;
+    $("bar").value = value;
+    $("percent").textContent = "Loading Issue file: " + value + "%";
+    return new Promise(done => setTimeout(done, 80));
+  };
+  const read = file => new Promise((done, fail) => {
+    const reader = new FileReader();
+    reader.onprogress = e => { if (e.lengthComputable) show(Math.round(40 * e.loaded / e.total)); };
+    reader.onload = () => done(new Uint8Array(reader.result));
+    reader.onerror = () => fail(reader.error);
+    reader.readAsArrayBuffer(file);
+  });
   $("issue").onchange = async () => {
     const file = $("issue").files[0];
     if (!file) return;
     try {
-      py.globals.get("start")(file.name, new Uint8Array(await file.arrayBuffer()));
+      await show(0);
+      const data = await read(file);
+      await show(40);
+      py.runPython("import openpyxl");
+      await show(60);
+      py.runPython("import pandas");
+      await show(80);
+      py.globals.get("start")(file.name, data);
+      await show(100);
+      $("progress").hidden = true;
       status.textContent = "";
       const header = document.querySelector(".cr-header");
       if (header) {
@@ -311,6 +338,7 @@ try {
         $("start").hidden = true;
       }
     } catch (e) {
+      $("progress").hidden = true;
       status.textContent = "Error: " + e.message.trim().split("\n").pop();
     }
   };
