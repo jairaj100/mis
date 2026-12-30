@@ -15,12 +15,9 @@
 </style>
 </head>
 <body>
-<div id="status" role="status">Loading. The first visit can take a minute.</div>
-<div id="start" hidden>
-  <p><b>Select folder</b> with your Excel files: <input id="folder" type="file" webkitdirectory></p>
-  <p>Or select only Issue.xlsx: <input id="issue" type="file" accept=".xlsx"></p>
-</div>
+<div id="start" hidden><b>Select Issue.xlsx:</b> <input id="issue" type="file" accept=".xlsx"></div>
 <div id="root"></div>
+<div id="status" role="status">Loading. The first visit can take a minute.</div>
 
 <script>
   const realFetch = window.fetch.bind(window);
@@ -185,6 +182,8 @@ class Button(Widget):
             finally:
                 js.document.getElementById("status").textContent = ""
         def clicked(e):
+            if self.el.textContent == "Submit":
+                app["wipe_all_output"]()
             js.document.getElementById("status").textContent = "Code Running..."
             js.setTimeout(create_proxy(run), 50)
         self.el.onclick = create_proxy(clicked)
@@ -298,27 +297,19 @@ try {
   py.runPython(SETUP);
   status.textContent = "";
   $("start").hidden = false;
-  $("folder").onchange = async () => {
-    try {
-      status.textContent = "Reading the folder...";
-      const add = py.globals.get("add");
-      for (const f of $("folder").files) {
-        const topLevel = f.webkitRelativePath.split("/").length === 2;
-        if (topLevel && /(issue|mis|trmd|tfd).*\.xlsx$/i.test(f.name))
-          add(f.name, new Uint8Array(await f.arrayBuffer()), f.lastModified);
-      }
-      py.globals.get("start_folder")();
-      status.textContent = "";
-    } catch (e) {
-      status.textContent = "Error: " + e.message.trim().split("\n").pop();
-    }
-  };
   $("issue").onchange = async () => {
     const file = $("issue").files[0];
     if (!file) return;
     try {
       py.globals.get("start")(file.name, new Uint8Array(await file.arrayBuffer()));
       status.textContent = "";
+      const header = document.querySelector(".cr-header");
+      if (header) {
+        const note = Object.assign(document.createElement("small"), { textContent: file.name + " loaded" });
+        note.style.cssText = "float:right;font-size:12px;font-weight:400;";
+        header.append(note);
+        $("start").hidden = true;
+      }
     } catch (e) {
       status.textContent = "Error: " + e.message.trim().split("\n").pop();
     }
