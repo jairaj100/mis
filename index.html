@@ -287,11 +287,23 @@ def run_app(name, content):
     exec(js.source, app)
     if "w_divn" in app:
         original = app["sync_mis_and_prev_controls"]
+        # A separate Find row, placed under Sort and shown only for Search
+        find_row = HBox([], layout=Layout(display="none", align_items="center", margin="6px 0"))
+        find_row.add_class("cr-row-box")
+        app["row_sort"].el.after(find_row.el)
         def sync():
             original()
             row = app["row_prod"]
-            if app["w_sort"].value == "SEARCH" and app["w_find"].value != "MIS":
-                row.children = [*row.children, app["fu_mis"], app["lbl_mis_badge"]]
+            if app["w_sort"].value == "SEARCH":
+                items = list(row.children)
+                if app["w_find"].value != "MIS":
+                    items += [app["fu_mis"], app["lbl_mis_badge"]]
+                find_row.children = items
+                find_row.layout.display = "flex"
+                row.layout.display = "none"
+            else:
+                find_row.layout.display = "none"
+                row.layout.display = "flex"
             autofill()
         app["sync_mis_and_prev_controls"] = sync
 
