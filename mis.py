@@ -1905,24 +1905,22 @@ else:
             </div>
             """
 
+        unmapped_val = s.get('unconsidered', 0.0) if s.get('unconsidered_count', 0) > 0 else 0.0
+
         return f"""
         <div class="mis-sum-grid">
             <div class="mis-sum-box"><div class="k">Store Materials:</div><div class="v">{fmt_inr(s['store_materials'], 2)}</div></div>
             <div class="mis-sum-box"><div class="k">Coal Purchases:</div><div class="v">{fmt_inr(s['coal_purchases'], 2)}</div></div>
             <div class="mis-sum-box"><div class="k">Capital Purchases:</div><div class="v">{fmt_inr(s['capital_purchases'], 2)}</div></div>
             <div class="mis-sum-box hi"><div class="k">Total Materials:</div><div class="v">{fmt_inr(s['total_materials'], 2)}</div></div>
-            <div class="mis-sum-box"><div class="k">Services (incl Coal Frt):</div><div class="v">{fmt_inr(s['services'], 2)}</div></div>
             <div class="mis-sum-box hi"><div class="k">Total Purchase cost:</div><div class="v">{fmt_inr(s['total_purchase_cost'], 2)}</div></div>
             <div class="mis-sum-box pton"><div class="k">Mtrls(W/Rolls) Per Ton:</div><div class="v">{fmt_inr(s['mtrls_w_rolls_per_ton'], 2)}</div></div>
             <div class="mis-sum-box pton"><div class="k">Rolls per Ton:</div><div class="v">{fmt_inr(s['rolls_per_ton'], 2)}</div></div>
-            <div class="mis-sum-box pton"><div class="k">Coal/Ton (Excl Frt):</div><div class="v">{fmt_inr(s['coal_incl_frt_per_ton'], 2)}</div></div>
-            <div class="mis-sum-box pton"><div class="k">Coal-Freight/Ton:</div><div class="v">{fmt_inr(s['coal_frt_per_ton'], 2)}</div></div>
             <div class="mis-sum-box pton"><div class="k">Coal (with Frt) per Ton:</div><div class="v">{fmt_inr(s['coal_with_frt_per_ton'], 2)}</div></div>
             <div class="mis-sum-box pton"><div class="k">Services (excl Coal Frt) per Ton:</div><div class="v">{fmt_inr(s['services_excl_coal_frt_per_ton'], 2)}</div></div>
             <div class="mis-sum-box pton"><div class="k">Capital cost per Ton:</div><div class="v">{fmt_inr(s['cap_pur_per_ton'], 2)}</div></div>
-            <div class="mis-sum-box pton"><div class="k">Cap Pur per Ton:</div><div class="v">{fmt_inr(s['cap_pur_per_ton'], 2)}</div></div>
-            <div class="mis-sum-box pton"><div class="k">Service per Ton (Incl Coal Frt):</div><div class="v">{fmt_inr(s['service_per_ton'], 2)}</div></div>
             <div class="mis-sum-box hi"><div class="k">Total Cost per Ton:</div><div class="v">{fmt_inr(s['total_cost_per_ton'], 2)}</div></div>
+            <div class="mis-sum-box"><div class="k">Un-mapped value:</div><div class="v">{fmt_inr(unmapped_val, 2)}</div></div>
         </div>
         """
 
