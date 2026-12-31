@@ -61,9 +61,6 @@ else:
     def normalize(v):
         return str("" if v is None else v).strip().upper()
 
-    def compact_code(v):
-        return re.sub(r'[^A-Z0-9]', '', normalize(v))
-
     def to_number(v):
         if v is None or v == '' or isinstance(v, (datetime.date, datetime.datetime)):
             return 0.0
@@ -223,145 +220,45 @@ else:
 
     def validate_mis_trial_files(divn_choice, sort_by, mis_name, trial_bytes, trial_name, p_trial_bytes, p_trial_name, show_more):
         d = normalize(divn_choice)
-        mis_c = compact_code(mis_name)
-        trial_c = compact_code(trial_name)
-        p_trial_c = compact_code(p_trial_name)
+        mis_u = normalize(mis_name)
 
         if d == 'FD':
-            if sort_by == 'F_MIS' and 'FMIS' not in mis_c:
-                raise ValueError(f"For FD, the Mis file must be 'FMis' only (uploaded: '{mis_name}').")
-            if trial_bytes and 'TFD' not in trial_c:
+            if sort_by == 'F_MIS' and 'FMIS' not in mis_u:
+                raise ValueError(f"For FD, the Mis file must be 'FMis' only (uploaded: '{mis_name}'). Suggestion: upload an FMis Excel file.")
+            if trial_bytes and 'TFD' not in normalize(trial_name):
                 raise ValueError(f"For FD, the Trial Excel file must be 'TFD' only (uploaded: '{trial_name}').")
-            if show_more and p_trial_bytes:
-                if 'PTFD' not in p_trial_c:
-                    raise ValueError(f"For FD comparison, P-Trial must be 'P-TFD' (uploaded: '{p_trial_name}').")
-                return p_trial_bytes
-            return None
+            valid_p_trial = (p_trial_bytes if (show_more and p_trial_bytes and 'P-TFD' in normalize(p_trial_name)) else None)
+            return valid_p_trial
 
         if d == 'RMD':
-            if sort_by == 'R_MIS' and 'RMIS' not in mis_c:
-                raise ValueError(f"For RMD, the Mis file must be 'RMis' only (uploaded: '{mis_name}').")
-            if trial_bytes and 'TRMD' not in trial_c:
+            if sort_by == 'R_MIS' and 'RMIS' not in mis_u:
+                raise ValueError(f"For RMD, the Mis file must be 'RMis' only (uploaded: '{mis_name}'). Suggestion: upload an RMis Excel file.")
+            if trial_bytes and 'TRMD' not in normalize(trial_name):
                 raise ValueError(f"For RMD, the Trial Excel file must be 'TRMD' only (uploaded: '{trial_name}').")
-            if show_more and p_trial_bytes:
-                if 'PTRMD' not in p_trial_c:
-                    raise ValueError(f"For RMD comparison, P-Trial must be 'P-TRMD' (uploaded: '{p_trial_name}').")
-                return p_trial_bytes
-            return None
+            valid_p_trial = (p_trial_bytes if (show_more and p_trial_bytes and 'P-TRMD' in normalize(p_trial_name)) else None)
+            return valid_p_trial
 
         return p_trial_bytes if show_more else None
 
     def load_trial_map(trial_bytes):
-        """
-        Loads a Trail workbook (TRMD / P-TRMD / TFD / P-TFD) into a dict of
-        {normalized_code_or_compact_code: sum_value}.
-        """
         t_map = {}
         if not trial_bytes:
             return t_map
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             trial_wb = openpyxl.load_workbook(io.BytesIO(trial_bytes), data_only=True)
-
-        preferred_sheets = ('Trial', 'TFD', 'P-TFD', 'PTFD', 'TRMD', 'P-TRMD', 'PTRMD')
-        sheet_lookup = {compact_code(s): s for s in trial_wb.sheetnames}
-        chosen_sheet = None
-        for p in preferred_sheets:
-            cp = compact_code(p)
-            if cp in sheet_lookup:
-                chosen_sheet = sheet_lookup[cp]
-                break
-        trial_ws = trial_wb[chosen_sheet] if chosen_sheet else trial_wb[trial_wb.sheetnames[0]]
-
-        if trial_ws.max_row >= 2:
-            code_col, val_col = 2, 5
-            start_row = 7 if trial_ws.max_row >= 7 else 2
-
-            # Auto-detect code column if col 2 is empty
-            if sum(1 for r in range(start_row, min(trial_ws.max_row + 1, start_row + 40)) if normalize(trial_ws.cell(row=r, column=code_col).value)) == 0:
-                for cand in (1, 3, 4):
-                    if sum(1 for r in range(start_row, min(trial_ws.max_row + 1, start_row + 40)) if normalize(trial_ws.cell(row=r, column=cand).value)) > 0:
-                        code_col = cand
-                        break
-
-            # Auto-detect value column if col 5 has no numbers
-            if sum(1 for r in range(start_row, min(trial_ws.max_row + 1, start_row + 40)) if abs(to_number(trial_ws.cell(row=r, column=5).value)) > 0) == 0:
-                for cand in (6, 4, 3, 7, 8):
-                    if cand <= trial_ws.max_column and sum(1 for r in range(start_row, min(trial_ws.max_row + 1, start_row + 40)) if abs(to_number(trial_ws.cell(row=r, column=cand).value)) > 0) > 0:
-                        val_col = cand
-                        break
-
-            for r in range(start_row, trial_ws.max_row + 1):
-                code = normalize(trial_ws.cell(row=r, column=code_col).value)
+        trial_ws = trial_wb['Trial'] if 'Trial' in trial_wb.sheetnames else trial_wb[trial_wb.sheetnames[0]]
+        if trial_ws.max_row >= 7:
+            for r in range(7, trial_ws.max_row + 1):
+                code = normalize(trial_ws.cell(row=r, column=2).value)
                 if not code:
                     continue
-                val = to_number(trial_ws.cell(row=r, column=val_col).value)
+                val = to_number(trial_ws.cell(row=r, column=5).value)
                 t_map[code] = t_map.get(code, 0.0) + val
-                c_code = compact_code(code)
-                if c_code and c_code != code:
-                    t_map[c_code] = t_map.get(c_code, 0.0) + val
-        trial_wb.close()
         return t_map
 
-    def get_code_lists(input_str):
-        codes = [normalize(c) for c in re.split(r'[;,]', str(input_str or '')) if normalize(c) != '']
-        include, seen_inc = [], set()
-        exclude, seen_exc = [], set()
-        for c in codes:
-            if c.startswith('N:'):
-                ex = normalize(c[2:])
-                if ex and ex not in seen_exc:
-                    seen_exc.add(ex)
-                    exclude.append(ex)
-            else:
-                if c not in seen_inc:
-                    seen_inc.add(c)
-                    include.append(c)
-        return {'include': include, 'exclude': exclude}
-
-    def item_matches(raw_item, prefix):
-        item = normalize(raw_item)
-        code = normalize(prefix)
-        if not item or not code or not item.startswith(code):
-            return False
-        return len(item) == len(code) or item[len(code)] == '-'
-
-    def _match_trial_codes(code_input, trial_map):
-        """
-        Matches Column C service codes against a Trail map (TRMD/P-TRMD/TFD/P-TFD)
-        without double-counting or confusing with Issue.xlsx item codes.
-        Returns (matched_total, matched_keys_list).
-        """
-        if not trial_map or not code_input:
-            return 0.0, []
-        code_lists = get_code_lists(code_input)
-        exc_exact = set(code_lists['exclude'])
-        exc_compact = {compact_code(x) for x in exc_exact if compact_code(x)}
-
-        total = 0.0
-        matched_keys = []
-        seen_compact = set()
-
-        for inc in code_lists['include']:
-            c_inc = compact_code(inc)
-            if inc in exc_exact or (c_inc and c_inc in exc_compact):
-                continue
-            hit_key = None
-            if inc in trial_map:
-                hit_key = inc
-            elif c_inc and c_inc in trial_map:
-                hit_key = c_inc
-            if hit_key is not None:
-                hk_compact = compact_code(hit_key) or hit_key
-                if hk_compact not in seen_compact:
-                    seen_compact.add(hk_compact)
-                    total += trial_map[hit_key]
-                    matched_keys.append(hit_key)
-
-        return total, matched_keys
-
     # =========================================================
-    # 2A. R-MIS / F-MIS CALCULATION (Col-C holds Item OR Service codes)
+    # 2A. R-MIS / F-MIS APPS SCRIPT PORT (updateListSummary + Prev)
     # =========================================================
     FMIS_SUBTOTAL_RULES = {
         11: [8, 9, 10],
@@ -395,19 +292,52 @@ else:
         ],
     }
 
+    # Heading rows in FMis B-column (blank Qty/Value/Rate/P-Value/P-Rate/Diff + bold)
     FMIS_HEADING_ROWS = {
         7, 13, 31, 45, 46, 65, 78, 83, 98, 105, 113, 124, 133, 145, 170, 183, 192
     }
 
+    # Blank E, F, G cells in downloaded FD-FMis Excel sheet (plus F1 = None)
     FMIS_BLANK_EFG_ROWS = {
         12, 26, 30, 39, 44, 64, 77, 82, 87, 93, 97, 104, 112, 123,
         132, 144, 169, 182, 189, 191, 206, 208, 209, 210
     }
 
-    def _compute_rmis_period_values(list_ws, period_records, production, trial_map, use_trial, skip_rows):
-        """
-        R-Mis: C7:C89 holds item codes (Issue.xlsx) OR service codes (TRMD / P-TRMD).
-        """
+    K_CODE_RE = re.compile(r'\bK([1-9]|[1-9][0-9]|1[0-1][0-9]|120)\b')
+
+    def item_matches(raw_item, prefix):
+        item = normalize(raw_item)
+        code = normalize(prefix)
+        if not item or not code or not item.startswith(code):
+            return False
+        return len(item) == len(code) or item[len(code)] == '-'
+
+    def get_code_lists(input_str):
+        codes = [normalize(c) for c in str(input_str or '').split(';') if normalize(c) != '']
+        include, seen_inc = [], set()
+        exclude, seen_exc = [], set()
+        for c in codes:
+            if c.startswith('N:'):
+                ex = normalize(c[2:])
+                if ex and ex not in seen_exc:
+                    seen_exc.add(ex)
+                    exclude.append(ex)
+            else:
+                if c not in seen_inc:
+                    seen_inc.add(c)
+                    include.append(c)
+        return {'include': include, 'exclude': exclude}
+
+    def _is_coal_freight_record(rec):
+        desc = normalize(rec.get('extra'))
+        item = normalize(rec.get('item'))
+        cc = normalize(rec.get('cc'))
+        combined = f"{desc} {item} {cc}"
+        has_coal = 'COAL' in combined
+        has_frt = bool(re.search(r'\b(FRT|FREIGHT)\b', combined))
+        return has_coal and has_frt
+
+    def _compute_list_period_values(list_ws, period_records, production, trial_map, use_trial, skip_rows):
         special_ccs = {"RD-125", "RD-130", "RD-102", "RD-105", "RD-106"}
         roll_ccs = {"RD-32", "RD-96", "RD-95"}
         special_item_prefix = "P016-1602-001"
@@ -421,66 +351,78 @@ else:
                 project_totals[rec['cc']]['value'] += rec['value']
 
         total_rolls_val = 0.0
+        coal_freight_val = 0.0
         for rec in period_records:
             if rec['cc'] not in special_ccs and rec['cc'] in roll_ccs and item_matches(rec['item'], special_item_prefix):
                 total_rolls_val += rec['value']
+            if rec['cc'] not in special_ccs and _is_coal_freight_record(rec):
+                coal_freight_val += rec['value']
 
         row_qty = {}
         row_val = {}
         row_rate = {}
-        service_rows_val = 0.0
-        matched_trial_keys = set()
 
-        for r in range(7, 90):
-            if r in skip_rows:
+        for idx in range(83):
+            sheet_row = idx + 7
+            if sheet_row in skip_rows:
                 continue
 
-            cc_input = normalize(list_ws.cell(row=r, column=1).value)
-            code_input = str(list_ws.cell(row=r, column=3).value or '').strip()
+            cc_input = normalize(list_ws.cell(row=sheet_row, column=1).value)
+            item_input = str(list_ws.cell(row=sheet_row, column=3).value or '').strip()
 
             qty_total = 0.0
             value_total = 0.0
 
-            # 1) Try Trail service code match first (TRMD / P-TRMD)
-            trial_val, trial_hits = _match_trial_codes(code_input, trial_map) if (use_trial and code_input) else (0.0, [])
-            if trial_hits:
-                value_total = trial_val
-                service_rows_val += trial_val
-                matched_trial_keys.update(trial_hits)
-            # 2) Otherwise treat as Issue.xlsx material / CC rule
-            elif r in (85, 86):
-                if re.match(r'^K\d+$', cc_input) and code_input:
-                    code_lists = get_code_lists(code_input)
-                    include_prefixes = code_lists['include']
-                    exclude_codes = set(code_lists['exclude'])
-                    is_special_item = any(
-                        item_matches(special_item_prefix, p) or item_matches(p, special_item_prefix)
-                        for p in include_prefixes
-                    )
-                    for rec in period_records:
-                        if rec['cc'] in special_ccs or rec['item'] in exclude_codes:
+            if cc_input == "ADD":
+                if use_trial and item_input != "":
+                    code_lists = get_code_lists(item_input)
+                    exclude_set = set(code_lists['exclude'])
+                    for key in code_lists['include']:
+                        if key in exclude_set:
                             continue
-                        if not any(item_matches(rec['item'], p) for p in include_prefixes):
-                            continue
-                        if is_special_item and rec['cc'] not in roll_ccs:
-                            continue
-                        qty_total += rec['qty']
-                        value_total += rec['value']
-                        included_raw_indices.add(rec['rawIndex'])
-                elif cc_input in special_ccs:
+                        if key in trial_map:
+                            value_total += trial_map[key]
+
+            elif sheet_row in (85, 86):
+                if re.match(r'^K\d+$', cc_input):
+                    if item_input != "":
+                        code_lists = get_code_lists(item_input)
+                        include_prefixes = code_lists['include']
+                        exclude_codes = set(code_lists['exclude'])
+                        is_special_item = any(
+                            item_matches(special_item_prefix, p) or item_matches(p, special_item_prefix)
+                            for p in include_prefixes
+                        )
+                        for rec in period_records:
+                            if rec['cc'] in special_ccs:
+                                continue
+                            if rec['item'] in exclude_codes:
+                                continue
+                            if not any(item_matches(rec['item'], p) for p in include_prefixes):
+                                continue
+                            if is_special_item and rec['cc'] not in roll_ccs:
+                                continue
+                            qty_total += rec['qty']
+                            value_total += rec['value']
+                            included_raw_indices.add(rec['rawIndex'])
+                elif cc_input.startswith("RD-"):
+                    if cc_input in special_ccs:
+                        qty_total = project_totals[cc_input]['qty']
+                        value_total = project_totals[cc_input]['value']
+                        for rec in period_records:
+                            if rec['cc'] == cc_input:
+                                included_raw_indices.add(rec['rawIndex'])
+
+            elif 87 <= sheet_row <= 89:
+                if cc_input in special_ccs:
                     qty_total = project_totals[cc_input]['qty']
                     value_total = project_totals[cc_input]['value']
                     for rec in period_records:
                         if rec['cc'] == cc_input:
                             included_raw_indices.add(rec['rawIndex'])
-            elif 87 <= r <= 89 and cc_input in special_ccs:
-                qty_total = project_totals[cc_input]['qty']
-                value_total = project_totals[cc_input]['value']
-                for rec in period_records:
-                    if rec['cc'] == cc_input:
-                        included_raw_indices.add(rec['rawIndex'])
-            elif code_input:
-                code_lists = get_code_lists(code_input)
+
+            elif item_input != "":
+                code_lists = get_code_lists(item_input)
                 include_prefixes = code_lists['include']
                 exclude_codes = set(code_lists['exclude'])
                 is_special_item = any(
@@ -488,7 +430,9 @@ else:
                     for p in include_prefixes
                 )
                 for rec in period_records:
-                    if rec['cc'] in special_ccs or rec['item'] in exclude_codes:
+                    if rec['cc'] in special_ccs:
+                        continue
+                    if rec['item'] in exclude_codes:
                         continue
                     if not any(item_matches(rec['item'], p) for p in include_prefixes):
                         continue
@@ -501,21 +445,24 @@ else:
                     value_total += rec['value']
                     included_raw_indices.add(rec['rawIndex'])
 
-            row_qty[r] = qty_total
-            row_val[r] = value_total
-            row_rate[r] = (value_total / production) if production > 0 else 0.0
+            row_qty[sheet_row] = qty_total
+            row_val[sheet_row] = value_total
+            row_rate[sheet_row] = (value_total / production) if production > 0 else 0.0
 
         def calc_sub(target_row, source_rows):
-            q_tot = sum(row_qty.get(sr, 0.0) for sr in source_rows)
-            v_tot = sum(row_val.get(sr, 0.0) for sr in source_rows)
+            q_tot = sum(row_qty.get(r, 0.0) for r in source_rows)
+            v_tot = sum(row_val.get(r, 0.0) for r in source_rows)
+            r_val = (v_tot / production) if production > 0 else 0.0
             row_qty[target_row] = q_tot
             row_val[target_row] = v_tot
-            row_rate[target_row] = (v_tot / production) if production > 0 else 0.0
+            row_rate[target_row] = r_val
 
         calc_sub(11, [9, 10])
         calc_sub(27, [24, 25, 26])
         calc_sub(41, [39, 40])
-        calc_sub(55, [r for r in range(7, 55) if r not in {10, 11, 27, 40, 41}])
+
+        main_subtotal_rows = [r for r in range(7, 55) if r not in {10, 11, 27, 40, 41}]
+        calc_sub(55, main_subtotal_rows)
         calc_sub(56, [10, 40])
         calc_sub(57, [55, 56])
         calc_sub(77, list(range(60, 77)))
@@ -535,16 +482,18 @@ else:
         coal_freight_val = row_val.get(82, 0.0)
         capital_purchases = row_val.get(90, 0.0)
         total_materials = store_materials + coal_purchases + capital_purchases + unconsidered_total
-        services_val = service_rows_val if use_trial else (row_val.get(56, 0.0) + row_val.get(77, 0.0) + row_val.get(82, 0.0))
+        services_val = row_val.get(56, 0.0) + row_val.get(77, 0.0) + row_val.get(82, 0.0)
         total_purchase_cost = total_materials + services_val
 
         mtrls_without_rolls_val = store_materials - total_rolls_val
         mtrls_w_rolls_per_ton = (mtrls_without_rolls_val / production) if production > 100.5 else 0.0
         rolls_per_ton = (total_rolls_val / production) if production > 100.5 else 0.0
-        coal_incl_frt_per_ton = (coal_purchases / production) if production > 100.5 else 0.0
-        coal_frt_per_ton = (coal_freight_val / production) if production > 100.5 else 0.0
+        coal_incl_frt_per_ton = ((coal_purchases) / production) if production > 100.5 else 0.0
+        coal_frt_per_ton = ((coal_freight_val) / production) if production > 100.5 else 0.0
+        coal_with_frt_per_ton = ((coal_purchases + coal_freight_val) / production) if production > 100.5 else 0.0
         cap_pur_per_ton = (capital_purchases / production) if production > 100.5 else 0.0
         services_ex_coal_frt = services_val - coal_freight_val
+        services_excl_coal_frt_per_ton = (services_ex_coal_frt / production) if production > 100.5 else 0.0
         service_per_ton = (services_ex_coal_frt / production) if production > 100.5 else 0.0
         total_cost_per_ton = (total_purchase_cost / production) if production > 100.5 else 0.0
 
@@ -564,20 +513,17 @@ else:
             'rolls_per_ton': rolls_per_ton,
             'coal_incl_frt_per_ton': coal_incl_frt_per_ton,
             'coal_frt_per_ton': coal_frt_per_ton,
+            'coal_with_frt_per_ton': coal_with_frt_per_ton,
             'cap_pur_per_ton': cap_pur_per_ton,
+            'services_excl_coal_frt_per_ton': services_excl_coal_frt_per_ton,
             'service_per_ton': service_per_ton,
             'total_cost_per_ton': total_cost_per_ton,
-            'production': production,
-            'trial_used': use_trial,
-            'trial_keys_loaded': len(trial_map),
-            'trial_keys_matched': len(matched_trial_keys),
+            'production': production
         }
+
         return row_qty, row_val, row_rate, unconsidered, metrics
 
     def _compute_fmis_period_values(fmis_ws, period_records, production, trial_map, use_trial):
-        """
-        F-Mis: C7:C204 holds item codes (Issue.xlsx) OR service codes (TFD / P-TFD).
-        """
         skip_rows = set(FMIS_SUBTOTAL_RULES.keys())
         included_raw_indices = set()
         grand_raw_value = sum(rec['value'] for rec in period_records)
@@ -585,29 +531,27 @@ else:
         row_qty = {}
         row_val = {}
         row_rate = {}
-        materials_sum = 0.0
-        services_sum = 0.0
-        matched_trial_keys = set()
 
-        for r in range(7, 205):
+        max_r = max(210, fmis_ws.max_row)
+        for r in range(6, max_r + 1):
             if r in skip_rows or r in FMIS_HEADING_ROWS:
                 continue
-
-            code_input = str(fmis_ws.cell(row=r, column=3).value or '').strip()
+            col_a = normalize(fmis_ws.cell(row=r, column=1).value)
+            item_input = str(fmis_ws.cell(row=r, column=3).value or '').strip()
             cc_filter = normalize(fmis_ws.cell(row=r, column=4).value)
 
             qty_total = 0.0
             value_total = 0.0
 
-            # 1) Check Trail service code match first (TFD / P-TFD)
-            trial_val, trial_hits = _match_trial_codes(code_input, trial_map) if (use_trial and code_input) else (0.0, [])
-            if trial_hits:
-                value_total = trial_val
-                services_sum += trial_val
-                matched_trial_keys.update(trial_hits)
-            # 2) Otherwise match against Issue.xlsx item codes
-            elif code_input:
-                code_lists = get_code_lists(code_input)
+            if 'ADD' in col_a:
+                if use_trial and item_input:
+                    code_lists = get_code_lists(item_input)
+                    exc_set = set(code_lists['exclude'])
+                    for key in code_lists['include']:
+                        if key not in exc_set and key in trial_map:
+                            value_total += trial_map[key]
+            elif item_input:
+                code_lists = get_code_lists(item_input)
                 inc_prefixes = code_lists['include']
                 exc_codes = set(code_lists['exclude'])
                 for rec in period_records:
@@ -620,7 +564,6 @@ else:
                     qty_total += rec['qty']
                     value_total += rec['value']
                     included_raw_indices.add(rec['rawIndex'])
-                materials_sum += value_total
 
             row_qty[r] = qty_total
             row_val[r] = value_total
@@ -634,6 +577,17 @@ else:
             row_qty[target_row] = q_tot
             row_val[target_row] = v_tot
             row_rate[target_row] = (v_tot / production) if production > 0 else 0.0
+
+        materials_sum = 0.0
+        services_sum = 0.0
+        for r in range(6, 211):
+            if r in skip_rows or r in FMIS_HEADING_ROWS:
+                continue
+            col_a = normalize(fmis_ws.cell(row=r, column=1).value)
+            if K_CODE_RE.search(col_a):
+                materials_sum += row_val.get(r, 0.0)
+            elif 'ADD' in col_a:
+                services_sum += row_val.get(r, 0.0)
 
         total_val = row_val.get(207, 0.0)
         if abs(total_val) < 1e-9:
@@ -661,9 +615,6 @@ else:
             'total_cost_per_ton': total_per_ton,
             'unconsidered_count': len(unconsidered),
             'production': production,
-            'tfd_used': use_trial,
-            'tfd_keys_loaded': len(trial_map),
-            'tfd_keys_matched': len(matched_trial_keys),
         }
 
         return row_qty, row_val, row_rate, unconsidered, metrics
@@ -676,7 +627,7 @@ else:
         validate_mis_divn_match(divn_choice, sort_by)
 
         if not mis_bytes:
-            raise ValueError('Please select the "Mis" Excel file (RMis.xlsx or FMis.xlsx).')
+            raise ValueError('Please select the "Mis" Excel file containing the "List" / "FMis" sheet.')
         if not p1_from or not p1_to:
             raise ValueError('Please select both From and To dates.')
 
@@ -744,9 +695,32 @@ else:
                     'value': val,
                     'cc': cc
                 })
+        elif 'Raw' in mis_wb.sheetnames:
+            raw_ws = mis_wb['Raw']
+            for idx, row in enumerate(raw_ws.iter_rows(min_row=2, max_col=11, values_only=True)):
+                d = parse_date(row[0])
+                if not d:
+                    continue
+                issue_no = normalize(row[1])
+                if not issue_no.startswith(division):
+                    continue
+                item = normalize(row[5])
+                extra = str(row[6] or '').strip()
+                qty = to_number(row[8])
+                val = to_number(row[9])
+                cc = normalize(row[10])
+                all_div_records.append({
+                    'rawIndex': idx,
+                    'date': d,
+                    'issueNo': issue_no,
+                    'item': item,
+                    'extra': extra,
+                    'qty': qty,
+                    'value': val,
+                    'cc': cc
+                })
         else:
-            raise ValueError(f'"{SOURCE_SHEET}" sheet not found.')
-        issue_wb.close()
+            raise ValueError(f'Neither "{SOURCE_SHEET}" nor "Raw" sheet found.')
 
         p1_records = [rec for rec in all_div_records if in_period(rec['date'], p1_from, p1_to)]
         p2_records = [rec for rec in all_div_records if in_period(rec['date'], p2_from, p2_to)] if (show_more and (p2_from or p2_to)) else []
@@ -758,28 +732,20 @@ else:
             )
             p2_row_val, p2_row_rate = {}, {}
             if show_more and (p2_from or p2_to):
-                _, p2_row_val, p2_row_rate, _, p2_summary = _compute_fmis_period_values(
+                _, p2_row_val, p2_row_rate, _, _ = _compute_fmis_period_values(
                     list_ws, p2_records, p2_prod, p_trial_map, use_p_trial
                 )
-                summary_data['p2_services'] = p2_summary['services']
-                summary_data['p2_tfd_used'] = use_p_trial
-                summary_data['p2_tfd_keys_matched'] = p2_summary['tfd_keys_matched']
-                summary_data['p2_tfd_keys_loaded'] = p2_summary['tfd_keys_loaded']
             end_row = 210
         else:
             skip_rows = {11, 27, 41, 55, 56, 57, 77, 79, 83, 90, 92}
-            row_qty, row_val, row_rate, unconsidered, summary_data = _compute_rmis_period_values(
+            row_qty, row_val, row_rate, unconsidered, summary_data = _compute_list_period_values(
                 list_ws, p1_records, production, trial_map, use_trial, skip_rows
             )
             p2_row_val, p2_row_rate = {}, {}
             if show_more and (p2_from or p2_to):
-                _, p2_row_val, p2_row_rate, _, p2_summary = _compute_rmis_period_values(
+                _, p2_row_val, p2_row_rate, _, _ = _compute_list_period_values(
                     list_ws, p2_records, p2_prod, p_trial_map, use_p_trial, skip_rows
                 )
-                summary_data['p2_services'] = p2_summary['services']
-                summary_data['p2_trial_used'] = use_p_trial
-                summary_data['p2_trial_keys_matched'] = p2_summary['trial_keys_matched']
-                summary_data['p2_trial_keys_loaded'] = p2_summary['trial_keys_loaded']
             end_row = 92
 
         if sort_by == 'R_MIS':
@@ -850,7 +816,8 @@ else:
                 if r in FMIS_HEADING_ROWS:
                     for c in (5, 6, 7):
                         list_ws.cell(row=r, column=c).value = None
-                    list_ws.cell(row=r, column=2).font = Font(bold=True)
+                    b_cell = list_ws.cell(row=r, column=2)
+                    b_cell.font = Font(bold=True)
                     continue
                 list_ws.cell(row=r, column=5, value=row_qty.get(r, 0.0))
                 list_ws.cell(row=r, column=6, value=row_val.get(r, 0.0))
@@ -871,7 +838,12 @@ else:
             is_heading = (sort_by == 'F_MIS' and r in FMIS_HEADING_ROWS)
 
             if is_heading:
-                q_v = v_v = r_v = pv_v = pr_v = diff_v = None
+                q_v = None
+                v_v = None
+                r_v = None
+                pv_v = None
+                pr_v = None
+                diff_v = None
             else:
                 q_v = row_qty.get(r, 0.0)
                 v_v = row_val.get(r, 0.0)
@@ -906,6 +878,8 @@ else:
             list_ws['E6'].value = 'Qty'
             list_ws['F6'].value = 'Value'
             list_ws['G6'].value = 'Rate/Ton'
+            for r in range(7, 91):
+                list_ws.cell(row=r, column=3).value = None
             a100_val = list_ws['A100'].value
             if a100_val is None or str(a100_val).strip() == '':
                 for c in range(1, 9):
@@ -943,11 +917,14 @@ else:
             src_wb = openpyxl.load_workbook(io.BytesIO(EXCEL_BYTES), data_only=True)
 
         if SOURCE_SHEET not in src_wb.sheetnames:
-            raise ValueError(f'Sheet "{SOURCE_SHEET}" not found. Available sheets: {src_wb.sheetnames}')
+            raise ValueError(
+                f'Sheet "{SOURCE_SHEET}" not found. Available sheets: {src_wb.sheetnames}'
+            )
 
         src_ws = src_wb[SOURCE_SHEET]
         target_divn = divn_choice.strip().upper()
         show_avg_rate = production >= 50
+
         raw_rows = list(src_ws.iter_rows(min_row=7, values_only=True))
 
         code_name_map = {}
@@ -971,22 +948,28 @@ else:
         for row in raw_rows:
             if len(row) < 16 or not row[2]:
                 continue
+
             if get_divn_from_docno(row[3]) != target_divn:
                 continue
+
             key = key_of(row)
             if not key:
                 continue
+
             if key not in buckets:
                 buckets[key] = {'qty1': 0.0, 'val1': 0.0, 'qty2': 0.0, 'val2': 0.0}
+
             d = parse_date(row[2])
             qty = to_number(row[14])
             value = to_number(row[15])
+
             if in_period(d, p1_from, p1_to):
                 buckets[key]['qty1'] += qty
                 buckets[key]['val1'] += value
-            if show_more and (p2_from or p2_to) and in_period(d, p2_from, p2_to):
-                buckets[key]['qty2'] += qty
-                buckets[key]['val2'] += value
+            if show_more and (p2_from or p2_to):
+                if in_period(d, p2_from, p2_to):
+                    buckets[key]['qty2'] += qty
+                    buckets[key]['val2'] += value
 
         rows = []
         for k, b in buckets.items():
@@ -1006,11 +989,17 @@ else:
             incr = (((diff / r['val2']) * 100.0) if (show_more and r['val2'] != 0) else None)
 
             data_rows.append([
-                r['label'], r['qty1'], r['val1'], avg_rate, '',
+                r['label'],
+                r['qty1'],
+                r['val1'],
+                avg_rate,
+                '',
                 r['qty2'] if show_more else None,
                 r['val2'] if show_more else None,
-                diff, incr
+                diff,
+                incr
             ])
+
             tB += r['qty1']
             tC += r['val1']
             if avg_rate is not None:
@@ -1021,21 +1010,31 @@ else:
                 tH += diff
 
         sort_label = {'G': 'Group', 'S': 'Sub Group', 'C': 'Cost Centre'}[sort_by]
+
         out_wb = openpyxl.Workbook()
         rpt_ws = out_wb.active
         rpt_ws.title = 'Report'
 
-        rpt_ws['A1'], rpt_ws['B1'] = 'Divn', divn_choice
-        rpt_ws['A2'], rpt_ws['B2'] = 'Sort', sort_label
-        rpt_ws['A3'], rpt_ws['B3'] = 'Given From', p1_from
-        rpt_ws['A4'], rpt_ws['B4'] = 'Given To', p1_to
-        rpt_ws['A5'], rpt_ws['B5'] = 'Production', production
+        rpt_ws['A1'] = 'Divn'
+        rpt_ws['B1'] = divn_choice
+        rpt_ws['A2'] = 'Sort'
+        rpt_ws['B2'] = sort_label
+        rpt_ws['A3'] = 'Given From'
+        rpt_ws['B3'] = p1_from
+        rpt_ws['A4'] = 'Given To'
+        rpt_ws['B4'] = p1_to
+        rpt_ws['A5'] = 'Production'
+        rpt_ws['B5'] = production
         if show_more:
-            rpt_ws['G3'], rpt_ws['H3'] = 'Prev From', p2_from
-            rpt_ws['G4'], rpt_ws['H4'] = 'Prev To', p2_to
-            rpt_ws['G5'], rpt_ws['H5'] = 'Prev Prod', p2_prod
+            rpt_ws['G3'] = 'Prev From'
+            rpt_ws['H3'] = p2_from
+            rpt_ws['G4'] = 'Prev To'
+            rpt_ws['H4'] = p2_to
+            rpt_ws['G5'] = 'Prev Prod'
+            rpt_ws['H5'] = p2_prod
 
         max_col = 9 if show_more else 4
+
         rpt_ws.column_dimensions['A'].width = 35
         for col_letter in ['B', 'C', 'D', 'F', 'G', 'H', 'I']:
             rpt_ws.column_dimensions[col_letter].width = 15
@@ -1055,9 +1054,15 @@ else:
             cell.alignment = Alignment(horizontal='left' if c == 1 else 'center', vertical='center')
 
         headers = [
-            'Group/Sub/C-Cent', 'Sum-Qty', 'Sum-Value', 'Avg-Rate' if show_avg_rate else '', '',
-            'Sum-Qty' if show_more else '', 'Sum-Value' if show_more else '',
-            'Difference' if show_more else '', '% Increase' if show_more else ''
+            'Group/Sub/C-Cent',
+            'Sum-Qty',
+            'Sum-Value',
+            'Avg-Rate' if show_avg_rate else '',
+            '',
+            'Sum-Qty' if show_more else '',
+            'Sum-Value' if show_more else '',
+            'Difference' if show_more else '',
+            '% Increase' if show_more else ''
         ]
         fill_r10 = PatternFill(start_color="D9D9D9", end_color="D9D9D9", fill_type="solid")
         for c in range(1, max_col + 1):
@@ -1083,8 +1088,15 @@ else:
 
         total_row_idx = 11 + len(data_rows) + 1
         totals = [
-            'TOTAL', tB, tC, tD if show_avg_rate else None, '',
-            tF if show_more else None, tG if show_more else None, tH if show_more else None, None
+            'TOTAL',
+            tB,
+            tC,
+            tD if show_avg_rate else None,
+            '',
+            tF if show_more else None,
+            tG if show_more else None,
+            tH if show_more else None,
+            None
         ]
         fill_tot = PatternFill(start_color="F3F3F3", end_color="F3F3F3", fill_type="solid")
         for c_idx in range(1, max_col + 1):
@@ -1101,6 +1113,7 @@ else:
 
         safe_divn = re.sub(r'[^A-Za-z0-9_-]+', '_', divn_choice)
         out_name = f"MIS_Report_{safe_divn}_{sort_by}.xlsx"
+
         with open(out_name, "wb") as f:
             f.write(report_bytes)
 
@@ -1120,8 +1133,8 @@ else:
         if not sheet_name:
             return None
         list_ws = mis_wb[sheet_name]
-        max_r = 204 if sheet_name == 'FMis' else 89
-        for r in range(7, max_r + 1):
+        max_r = 210 if sheet_name == 'FMis' else 92
+        for r in range(6 if sheet_name == 'FMis' else 7, max_r + 1):
             cc_input = normalize(list_ws.cell(row=r, column=1).value)
             if cc_input == target:
                 particulars = str(
@@ -1130,12 +1143,18 @@ else:
                     or cc_input
                 ).strip()
                 item_input = str(list_ws.cell(row=r, column=3).value or '').strip()
-                return {'row': r, 'code': cc_input, 'particulars': particulars, 'item_input': item_input}
+                return {
+                    'row': r,
+                    'code': cc_input,
+                    'particulars': particulars,
+                    'item_input': item_input
+                }
         return None
 
     def run_search_report(divn_choice, find_by, filter_text, p1_from, p1_to, mis_bytes=None, sort_mode='DATE'):
         if not p1_from or not p1_to:
             raise ValueError('Please select both From and To dates.')
+
         term = normalize(filter_text)
         if not term:
             raise ValueError('Please enter a Filter value to search.')
@@ -1146,6 +1165,11 @@ else:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
             src_wb = openpyxl.load_workbook(io.BytesIO(EXCEL_BYTES), data_only=True)
+
+        if SOURCE_SHEET not in src_wb.sheetnames:
+            raise ValueError(
+                f'Sheet "{SOURCE_SHEET}" not found. Available sheets: {src_wb.sheetnames}'
+            )
 
         src_ws = src_wb[SOURCE_SHEET]
         records = []
@@ -1159,9 +1183,11 @@ else:
             d = parse_date(row[2])
             if not in_period(d, p1_from, p1_to):
                 continue
+
             doc_no = normalize(row[3])
             if division and not doc_no.startswith(division):
                 continue
+
             item = normalize(row[11])
             desc = str(row[12] or '').strip()
             qty = to_number(row[14])
@@ -1170,72 +1196,261 @@ else:
             cc_name = str(row[5] or '').strip()
             if cc and cc_name and cc not in cc_name_map:
                 cc_name_map[cc] = cc_name
-            records.append({'doc_no': doc_no, 'date': d, 'item': item, 'desc': desc, 'qty': qty, 'value': val, 'cc': cc})
+
+            records.append({
+                'doc_no': doc_no,
+                'date': d,
+                'item': item,
+                'desc': desc,
+                'qty': qty,
+                'value': val,
+                'cc': cc
+            })
 
         matched = []
         search_label = term
 
         if find_by == 'CC':
             terms = [t.strip() for t in re.split(r'[;,]', term) if t.strip()]
-            matched = [rec for rec in records if any(rec['cc'] == t or t in rec['cc'] for t in terms)]
+            for rec in records:
+                if any(rec['cc'] == t or t in rec['cc'] for t in terms):
+                    matched.append(rec)
+            if terms:
+                labeled_terms = []
+                for t in terms:
+                    nm = cc_name_map.get(t)
+                    if not nm:
+                        for k, v in cc_name_map.items():
+                            if t in k:
+                                nm = v
+                                break
+                    labeled_terms.append(f"{t}    {nm}" if nm else t)
+                search_label = ", ".join(labeled_terms)
         elif find_by == 'ITEM':
             terms = [t.strip() for t in re.split(r'[;,]', term) if t.strip()]
-            matched = [rec for rec in records if any(item_matches(rec['item'], t) or rec['item'] == t or t in rec['item'] for t in terms)]
+            for rec in records:
+                if any(
+                    item_matches(rec['item'], t) or rec['item'] == t or t in rec['item']
+                    for t in terms
+                ):
+                    matched.append(rec)
+            if terms:
+                desc_map = {}
+                for rec in matched:
+                    if rec['item'] and rec['desc'] and rec['item'] not in desc_map:
+                        desc_map[rec['item']] = rec['desc']
+                labeled_terms = []
+                for t in terms:
+                    nm = desc_map.get(t)
+                    if not nm:
+                        for k, v in desc_map.items():
+                            if item_matches(k, t) or t in k:
+                                nm = v
+                                break
+                    labeled_terms.append(f"{t}    {nm}" if nm else t)
+                search_label = ", ".join(labeled_terms)
         else:
             mapping = _find_mis_row_mapping(mis_bytes, term)
             if mapping and mapping['item_input']:
+                part = mapping['particulars']
+                if part and normalize(part) != mapping['code']:
+                    search_label = f"{mapping['code']}    {part}"
+                else:
+                    search_label = mapping['code']
+                special_ccs = {"RD-125", "RD-130", "RD-102", "RD-105", "RD-106"}
+                roll_ccs = {"RD-32", "RD-96", "RD-95"}
+                special_item_prefix = "P016-1602-001"
                 code_lists = get_code_lists(mapping['item_input'])
                 include_prefixes = code_lists['include']
                 exclude_codes = set(code_lists['exclude'])
-                matched = [
-                    rec for rec in records
-                    if rec['item'] not in exclude_codes and any(item_matches(rec['item'], p) for p in include_prefixes)
-                ]
+                is_special_item = any(
+                    item_matches(special_item_prefix, p) or item_matches(p, special_item_prefix)
+                    for p in include_prefixes
+                )
+                for rec in records:
+                    if rec['cc'] in special_ccs:
+                        continue
+                    if rec['item'] in exclude_codes:
+                        continue
+                    if not any(item_matches(rec['item'], p) for p in include_prefixes):
+                        continue
+                    if is_special_item and rec['cc'] not in roll_ccs:
+                        continue
+                    matched.append(rec)
             else:
-                matched = [rec for rec in records if term in rec['cc'] or term in rec['item'] or term in normalize(rec['desc'])]
+                if mapping:
+                    part = mapping['particulars']
+                    search_label = f"{mapping['code']}    {part}" if (part and normalize(part) != mapping['code']) else mapping['code']
+                for rec in records:
+                    if (
+                        term in rec['cc']
+                        or term in rec['item']
+                        or term in normalize(rec['desc'])
+                    ):
+                        matched.append(rec)
 
         if sort_mode == 'ITEM':
-            matched.sort(key=lambda r: (normalize(r['item']), normalize(r['desc']), r['date'] or datetime.date.min, r['doc_no']))
+            matched.sort(key=lambda r: (
+                normalize(r['item']),
+                normalize(r['desc']),
+                r['date'] or datetime.date.min,
+                r['doc_no']
+            ))
         else:
-            matched.sort(key=lambda r: (r['date'] or datetime.date.min, r['doc_no'], normalize(r['item'])))
+            matched.sort(key=lambda r: (
+                r['date'] or datetime.date.min,
+                r['doc_no'],
+                normalize(r['item'])
+            ))
 
         total_qty = sum(r['qty'] for r in matched)
         total_val = sum(r['value'] for r in matched)
+
         return matched, total_qty, total_val, search_label
 
     # =========================================================
-    # 3. UI & RENDERING
+    # 3. STYLISH SINGLE-ROW FORM UI (INNER HTML FORM)
     # =========================================================
     display(HTML("""
     <style>
         .cr-card {
             background: linear-gradient(145deg, #f5f7ff 0%, #eef2ff 48%, #f8fafc 100%);
-            border: 1.5px solid #000000; border-radius: 18px; padding: 22px 26px;
-            max-width: 960px; box-shadow: 0 12px 28px rgba(30, 41, 59, 0.09);
+            border: 1.5px solid #000000;
+            border-radius: 18px;
+            padding: 22px 26px;
+            max-width: 960px;
+            box-shadow: 0 12px 28px rgba(30, 41, 59, 0.09), inset 0 1px 0 rgba(255, 255, 255, 0.9);
             font-family: 'Segoe UI', Arial, sans-serif;
         }
         .cr-header {
             background: linear-gradient(135deg, #0f172a 0%, #1e40af 55%, #2563eb 100%);
-            color: #ffffff; padding: 14px 20px; border-radius: 14px;
-            font-size: 18px; font-weight: 600; margin-bottom: 16px;
+            color: #ffffff;
+            padding: 14px 20px;
+            border-radius: 14px;
+            font-size: 18px;
+            font-weight: 600;
+            margin-bottom: 16px;
+            letter-spacing: 0.4px;
+            box-shadow: 0 6px 16px rgba(37, 99, 235, 0.25);
         }
         .cr-row-box {
-            background: rgba(255, 255, 255, 0.88); border: 1px solid #dbeafe;
-            border-radius: 12px; padding: 7px 14px;
+            background: rgba(255, 255, 255, 0.88);
+            border: 1px solid #dbeafe;
+            border-radius: 12px;
+            padding: 7px 14px;
+            transition: all 0.2s ease;
+            box-shadow: 0 2px 6px rgba(30, 64, 175, 0.04);
         }
-        .cr-lbl { width: 108px; min-width: 108px; font-weight: 700; color: #1e293b; font-size: 13.5px; }
-        .cr-sub-lbl { font-weight: 600; color: #334155; font-size: 13.5px; margin: 0 8px; }
-        .cr-card .widget-radio-box { display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important; gap: 16px !important; }
+        .cr-row-box:hover {
+            background: #ffffff;
+            border-color: #93c5fd;
+            box-shadow: 0 4px 10px rgba(37, 99, 235, 0.08);
+        }
+        .cr-lbl {
+            width: 108px;
+            min-width: 108px;
+            font-weight: 700;
+            color: #1e293b;
+            font-size: 13.5px;
+        }
+        .cr-sub-lbl {
+            font-weight: 600;
+            color: #334155;
+            font-size: 13.5px;
+            margin: 0 8px;
+        }
+        .cr-card input[type="date"],
+        .cr-card input[type="number"],
+        .cr-card input[type="text"] {
+            background-color: #f8fafc !important;
+            border: 1px solid #cbd5e1 !important;
+            border-radius: 8px !important;
+            padding: 4px 8px !important;
+            color: #0f172a !important;
+            font-size: 13px !important;
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        .cr-card input[type="date"]:focus,
+        .cr-card input[type="number"]:focus,
+        .cr-card input[type="text"]:focus {
+            outline: none !important;
+            border-color: #2563eb !important;
+            background-color: #ffffff !important;
+            box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.14) !important;
+        }
+        .cr-card .widget-radio-box {
+            display: flex !important;
+            flex-direction: row !important;
+            flex-wrap: nowrap !important;
+            align-items: center !important;
+            gap: 16px !important;
+        }
+        .cr-card .widget-radio-box label {
+            display: inline-flex !important;
+            align-items: center !important;
+            margin: 0 !important;
+            padding: 3px 8px !important;
+            border-radius: 8px !important;
+            font-size: 13.5px !important;
+            color: #0f172a !important;
+            cursor: pointer;
+            white-space: nowrap;
+            transition: background-color 0.15s ease;
+        }
+        .cr-card .widget-radio-box label:hover {
+            background-color: #eff6ff;
+        }
+        .cr-card .widget-radio-box input[type="radio"] {
+            margin-right: 6px !important;
+            accent-color: #2563eb;
+        }
+        .cr-card button.jupyter-button {
+            border-radius: 10px !important;
+            font-weight: 600 !important;
+            box-shadow: 0 3px 8px rgba(15, 23, 42, 0.08) !important;
+            transition: transform 0.12s ease, box-shadow 0.15s ease !important;
+        }
+        .cr-card button.jupyter-button:hover {
+            transform: translateY(-1px) !important;
+            box-shadow: 0 5px 12px rgba(15, 23, 42, 0.14) !important;
+        }
         .code-running {
-            margin-top: 14px; padding: 10px 18px; background: #eff6ff;
-            border-left: 4px solid #2563eb; border-radius: 10px; color: #1e3a8a; font-weight: 600;
+            margin-top: 14px;
+            padding: 10px 18px;
+            background: #eff6ff;
+            border-left: 4px solid #2563eb;
+            border-radius: 10px;
+            color: #1e3a8a;
+            font-family: 'Segoe UI', Arial, sans-serif;
+            font-size: 14px;
+            font-weight: 600;
+            display: inline-block;
         }
         .rpt-table {
-            border-collapse: separate; border-spacing: 0; width: 100%; max-width: 1080px;
-            font-family: 'Segoe UI', Arial, sans-serif; font-size: 13px; margin-top: 14px;
-            background: #ffffff; border-radius: 12px; overflow: hidden; border: 1px solid #cbd5e1;
+            border-collapse: separate;
+            border-spacing: 0;
+            width: 100%;
+            max-width: 1080px;
+            font-family: 'Segoe UI', Arial, sans-serif;
+            font-size: 13px;
+            margin-top: 14px;
+            background: #ffffff;
+            border-radius: 12px;
+            overflow: hidden;
+            border: 1px solid #cbd5e1;
+            box-shadow: 0 4px 14px rgba(15, 23, 42, 0.06);
         }
-        .rpt-table th, .rpt-table td { border-right: 1px solid #e2e8f0; border-bottom: 1px solid #e2e8f0; padding: 7px 10px; }
+        .rpt-table th, .rpt-table td {
+            border-right: 1px solid #e2e8f0;
+            border-bottom: 1px solid #e2e8f0;
+            padding: 7px 10px;
+        }
+        .rpt-table th:last-child, .rpt-table td:last-child {
+            border-right: none;
+        }
+        .rpt-table tr:last-child td {
+            border-bottom: none;
+        }
         .r9 { background-color: #dbeafe; font-weight: 700; color: #1e3a8a; }
         .r10 { background-color: #e2e8f0; font-weight: 700; text-align: center; color: #0f172a; }
         .tot { background-color: #f1f5f9; font-weight: 700; }
@@ -1244,53 +1459,146 @@ else:
         .uncons-hdr { background-color: #fef3c7; font-weight: 700; color: #92400e; }
         .num { text-align: right; }
         .red { color: #dc2626; font-weight: 700; }
-        .mis-sum-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(215px, 1fr)); gap: 12px; margin-top: 14px; max-width: 1080px; }
-        .mis-sum-grid.fmis-grid { grid-template-columns: repeat(3, minmax(215px, 1fr)); }
-        .mis-sum-box { background: #ffffff; border: 1px solid #cbd5e1; border-radius: 12px; padding: 11px 14px; }
-        .mis-sum-box.hi { background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%); border-color: #93c5fd; }
-        .mis-sum-box.pton { background: linear-gradient(135deg, #fefce8 0%, #fef9c3 100%); border-color: #fde047; }
+        .mis-sum-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(215px, 1fr));
+            gap: 12px;
+            margin-top: 14px;
+            max-width: 1080px;
+            font-family: 'Segoe UI', Arial, sans-serif;
+        }
+        .mis-sum-grid.fmis-grid {
+            grid-template-columns: repeat(3, minmax(215px, 1fr));
+        }
+        .mis-sum-box {
+            background: #ffffff;
+            border: 1px solid #cbd5e1;
+            border-radius: 12px;
+            padding: 11px 14px;
+            box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+        }
+        .mis-sum-box.hi {
+            background: linear-gradient(135deg, #eff6ff 0%, #dbeafe 100%);
+            border-color: #93c5fd;
+        }
+        .mis-sum-box.pton {
+            background: linear-gradient(135deg, #fefce8 0%, #fef9c3 100%);
+            border-color: #fde047;
+        }
         .mis-sum-box .k { font-size: 12px; color: #475569; font-weight: 600; }
         .mis-sum-box .v { font-size: 14.5px; color: #0f172a; font-weight: 700; margin-top: 4px; }
     </style>
     """))
 
-    w_divn = widgets.RadioButtons(options=['FD', 'RMD', 'BELLARY'], value='RMD', layout=widgets.Layout(width='auto'))
-    w_sort = widgets.RadioButtons(
-        options=[('Group', 'G'), ('Sub', 'S'), ('Cost-Cen', 'C'), ('R-Mis', 'R_MIS'), ('F-Mis', 'F_MIS'), ('Search', 'SEARCH')],
-        value='G', layout=widgets.Layout(width='auto')
+    w_divn = widgets.RadioButtons(
+        options=['FD', 'RMD', 'BELLARY'],
+        value='RMD',
+        layout=widgets.Layout(width='auto')
     )
+
+    w_sort = widgets.RadioButtons(
+        options=[
+            ('Group', 'G'),
+            ('Sub', 'S'),
+            ('Cost-Cen', 'C'),
+            ('R-Mis', 'R_MIS'),
+            ('F-Mis', 'F_MIS'),
+            ('Search', 'SEARCH')
+        ],
+        value='G',
+        layout=widgets.Layout(width='auto')
+    )
+
     w_p1_from = widgets.DatePicker(layout=widgets.Layout(width='150px'))
     w_p1_to = widgets.DatePicker(layout=widgets.Layout(width='150px'))
+
     w_prod = widgets.FloatText(value=100.0, layout=widgets.Layout(width='120px'))
-    w_more = widgets.RadioButtons(options=['Yes', 'No'], value='No', layout=widgets.Layout(width='auto'))
-    w_find = widgets.RadioButtons(options=[('Cost-Cen', 'CC'), ('Mis', 'MIS'), ('Item', 'ITEM')], value='CC', layout=widgets.Layout(width='auto'))
-    w_filter = widgets.Text(value='', placeholder='Enter filter...', layout=widgets.Layout(width='190px'))
-    w_search_sort = widgets.RadioButtons(options=[('Item-Wise', 'ITEM'), ('Date-Wise', 'DATE')], value='DATE', layout=widgets.Layout(width='auto'))
+    w_more = widgets.RadioButtons(
+        options=['Yes', 'No'],
+        value='No',
+        layout=widgets.Layout(width='auto')
+    )
+
+    w_find = widgets.RadioButtons(
+        options=[
+            ('Cost-Cen', 'CC'),
+            ('Mis', 'MIS'),
+            ('Item', 'ITEM')
+        ],
+        value='CC',
+        layout=widgets.Layout(width='auto')
+    )
+    w_filter = widgets.Text(
+        value='',
+        placeholder='Enter filter...',
+        layout=widgets.Layout(width='190px')
+    )
+    w_search_sort = widgets.RadioButtons(
+        options=[
+            ('Item-Wise', 'ITEM'),
+            ('Date-Wise', 'DATE')
+        ],
+        value='DATE',
+        layout=widgets.Layout(width='auto')
+    )
+
     w_p2_from = widgets.DatePicker(layout=widgets.Layout(width='145px'))
     w_p2_to = widgets.DatePicker(layout=widgets.Layout(width='145px'))
     w_p2_prod = widgets.FloatText(value=100.0, layout=widgets.Layout(width='115px'))
+
     lbl_p2_prod = widgets.HTML("<span class='cr-sub-lbl'>Production</span>")
 
     prev_period_row = widgets.HBox([
         widgets.HTML("<div class='cr-lbl'>Date Range:</div>"),
-        widgets.HTML("<span class='cr-sub-lbl' style='margin-left:0;'>From</span>"), w_p2_from,
-        widgets.HTML("<span class='cr-sub-lbl'>To</span>"), w_p2_to, lbl_p2_prod, w_p2_prod
+        widgets.HTML("<span class='cr-sub-lbl' style='margin-left:0;'>From</span>"),
+        w_p2_from,
+        widgets.HTML("<span class='cr-sub-lbl'>To</span>"),
+        w_p2_to,
+        lbl_p2_prod,
+        w_p2_prod
     ], layout=widgets.Layout(display='none', align_items='center', margin='6px 0'))
     prev_period_row.add_class('cr-row-box')
 
-    search_sort_row = widgets.HBox([widgets.HTML("<div class='cr-lbl'>Sorting:</div>"), w_search_sort], layout=widgets.Layout(display='none', align_items='center', margin='6px 0'))
+    search_sort_row = widgets.HBox([
+        widgets.HTML("<div class='cr-lbl'>Sorting:</div>"),
+        w_search_sort
+    ], layout=widgets.Layout(display='none', align_items='center', margin='6px 0'))
     search_sort_row.add_class('cr-row-box')
 
     mis_files_row = widgets.HBox([], layout=widgets.Layout(display='none', align_items='center', margin='6px 0'))
     mis_files_row.add_class('cr-row-box')
 
-    fu_mis = fu_trial = fu_p_trial = None
-    lbl_mis_badge = lbl_trial_badge = lbl_p_trial_badge = None
+    fu_mis = None
+    fu_trial = None
+    fu_p_trial = None
+    lbl_mis_badge = None
+    lbl_trial_badge = None
+    lbl_p_trial_badge = None
 
-    btn_submit = widgets.Button(description='Submit', button_style='primary', icon='check', layout=widgets.Layout(width='120px', height='36px'))
-    btn_refresh = widgets.Button(description='Refresh', button_style='', icon='refresh', layout=widgets.Layout(width='120px', height='36px', margin='0 0 0 10px'))
-    btn_close = widgets.Button(description='Close', button_style='danger', icon='times', layout=widgets.Layout(width='92px', height='36px', margin='0 0 0 10px'))
-    btn_download = widgets.Button(description='Download', button_style='success', icon='download', layout=widgets.Layout(display='none', width='130px', height='36px', margin='0 0 0 10px'))
+    btn_submit = widgets.Button(
+        description='Submit',
+        button_style='primary',
+        icon='check',
+        layout=widgets.Layout(width='120px', height='36px')
+    )
+    btn_refresh = widgets.Button(
+        description='Refresh',
+        button_style='',
+        icon='refresh',
+        layout=widgets.Layout(width='120px', height='36px', margin='0 0 0 10px')
+    )
+    btn_close = widgets.Button(
+        description='Close',
+        button_style='danger',
+        icon='times',
+        layout=widgets.Layout(width='92px', height='36px', margin='0 0 0 10px')
+    )
+    btn_download = widgets.Button(
+        description='Download',
+        button_style='success',
+        icon='download',
+        layout=widgets.Layout(display='none', width='130px', height='36px', margin='0 0 0 10px')
+    )
     dl_area = widgets.Output()
     out_area = widgets.Output()
     summary_cards_out = widgets.Output()
@@ -1298,53 +1606,92 @@ else:
 
     row_divn = widgets.HBox([widgets.HTML("<div class='cr-lbl'>Divn:</div>"), w_divn], layout=widgets.Layout(align_items='center', margin='6px 0'))
     row_divn.add_class('cr-row-box')
+
     row_sort = widgets.HBox([widgets.HTML("<div class='cr-lbl'>Sort:</div>"), w_sort], layout=widgets.Layout(align_items='center', margin='6px 0'))
     row_sort.add_class('cr-row-box')
+
     row_dates = widgets.HBox([
         widgets.HTML("<div class='cr-lbl'>Date Range:</div>"),
-        widgets.HTML("<span class='cr-sub-lbl' style='margin-left:0;'>From</span>"), w_p1_from,
-        widgets.HTML("<span class='cr-sub-lbl'>To</span>"), w_p1_to
+        widgets.HTML("<span class='cr-sub-lbl' style='margin-left:0;'>From</span>"),
+        w_p1_from,
+        widgets.HTML("<span class='cr-sub-lbl'>To</span>"),
+        w_p1_to
     ], layout=widgets.Layout(align_items='center', margin='6px 0'))
     row_dates.add_class('cr-row-box')
+
     row_prod_controls = [
-        widgets.HTML("<div class='cr-lbl'>Production:</div>"), w_prod,
-        widgets.HTML("<span class='cr-sub-lbl' style='margin-left:22px;'>Compare:</span>"), w_more
+        widgets.HTML("<div class='cr-lbl'>Production:</div>"),
+        w_prod,
+        widgets.HTML("<span class='cr-sub-lbl' style='margin-left:22px;'>Compare:</span>"),
+        w_more
     ]
     row_prod = widgets.HBox(row_prod_controls, layout=widgets.Layout(align_items='center', margin='6px 0'))
     row_prod.add_class('cr-row-box')
 
     def _mis_uploader_label():
-        return 'R-Mis / F-Mis' if (w_sort.value == 'SEARCH' and w_find.value == 'MIS') else 'Mis File'
+        if w_sort.value == 'SEARCH' and w_find.value == 'MIS':
+            return 'R-Mis / F-Mis'
+        return 'Mis File'
 
     def build_mis_file_controls():
         global fu_mis, fu_trial, fu_p_trial, lbl_mis_badge, lbl_trial_badge, lbl_p_trial_badge
 
         def make_uploader(desc):
-            return widgets.FileUpload(accept='.xlsx,.xls', multiple=False, description=desc, layout=widgets.Layout(width='135px', height='34px'))
+            return widgets.FileUpload(
+                accept='.xlsx,.xls',
+                multiple=False,
+                description=desc,
+                layout=widgets.Layout(width='135px', height='34px')
+            )
 
         fu_mis = make_uploader(_mis_uploader_label())
-        lbl_mis_badge = widgets.HTML("<span style='margin-left:6px;margin-right:10px;font-size:12.5px;color:#b45309;font-weight:600;'>Required</span>")
+        lbl_mis_badge = widgets.HTML(
+            "<span style='margin-left:6px;margin-right:10px;font-size:12.5px;color:#b45309;font-weight:600;'>Required</span>"
+        )
+
         fu_trial = make_uploader('Trial File')
-        lbl_trial_badge = widgets.HTML("<span style='margin-left:6px;margin-right:14px;font-size:12.5px;color:#475569;'>Optional</span>")
+        lbl_trial_badge = widgets.HTML(
+            "<span style='margin-left:6px;margin-right:14px;font-size:12.5px;color:#475569;'>Optional</span>"
+        )
+
         fu_p_trial = make_uploader('P-Trial File')
-        lbl_p_trial_badge = widgets.HTML("<span style='margin-left:6px;margin-right:14px;font-size:12.5px;color:#475569;'>Optional</span>")
+        lbl_p_trial_badge = widgets.HTML(
+            "<span style='margin-left:6px;margin-right:14px;font-size:12.5px;color:#475569;'>Optional</span>"
+        )
 
-        def bind_badge(widget, badge, req_text):
-            def _chg(change):
-                _, name = extract_upload_bytes(widget)
-                if name:
-                    badge.value = f"<span style='margin-left:6px;margin-right:10px;font-size:12.5px;color:#15803d;font-weight:600;'>✔ {name}</span>"
-                else:
-                    badge.value = f"<span style='margin-left:6px;margin-right:10px;font-size:12.5px;color:#475569;'>{req_text}</span>"
-            widget.observe(_chg, names='value')
+        def on_mis_chg(change):
+            _, name = extract_upload_bytes(fu_mis)
+            if name:
+                lbl_mis_badge.value = f"<span style='margin-left:6px;margin-right:10px;font-size:12.5px;color:#15803d;font-weight:600;'>✔ {name}</span>"
+            else:
+                lbl_mis_badge.value = "<span style='margin-left:6px;margin-right:10px;font-size:12.5px;color:#b45309;font-weight:600;'>Required</span>"
 
-        bind_badge(fu_mis, lbl_mis_badge, 'Required')
-        bind_badge(fu_trial, lbl_trial_badge, 'Optional')
-        bind_badge(fu_p_trial, lbl_p_trial_badge, 'Optional')
+        def on_trial_chg(change):
+            _, name = extract_upload_bytes(fu_trial)
+            if name:
+                lbl_trial_badge.value = f"<span style='margin-left:6px;margin-right:14px;font-size:12.5px;color:#15803d;font-weight:600;'>✔ {name}</span>"
+            else:
+                lbl_trial_badge.value = "<span style='margin-left:6px;margin-right:14px;font-size:12.5px;color:#475569;'>Optional</span>"
+
+        def on_ptrial_chg(change):
+            _, name = extract_upload_bytes(fu_p_trial)
+            if name:
+                lbl_p_trial_badge.value = f"<span style='margin-left:6px;margin-right:14px;font-size:12.5px;color:#15803d;font-weight:600;'>✔ {name}</span>"
+            else:
+                lbl_p_trial_badge.value = "<span style='margin-left:6px;margin-right:14px;font-size:12.5px;color:#475569;'>Optional</span>"
+
+        fu_mis.observe(on_mis_chg, names='value')
+        fu_trial.observe(on_trial_chg, names='value')
+        fu_p_trial.observe(on_ptrial_chg, names='value')
 
         mis_files_row.children = [
             widgets.HTML("<div class='cr-lbl'>MIS / Trial:</div>"),
-            fu_mis, lbl_mis_badge, fu_trial, lbl_trial_badge, fu_p_trial, lbl_p_trial_badge
+            fu_mis,
+            lbl_mis_badge,
+            fu_trial,
+            lbl_trial_badge,
+            fu_p_trial,
+            lbl_p_trial_badge
         ]
 
     build_mis_file_controls()
@@ -1352,25 +1699,53 @@ else:
     def sync_mis_and_prev_controls():
         is_search = (w_sort.value == 'SEARCH')
         is_mis = w_sort.value in ('R_MIS', 'F_MIS')
+        is_search_mis = is_search and (w_find.value == 'MIS')
         is_more = (w_more.value == 'Yes') and (not is_search)
 
         if fu_mis is not None:
             fu_mis.description = _mis_uploader_label()
 
+        if w_find.value == 'ITEM':
+            w_filter.placeholder = 'Enter item code...'
+        elif w_find.value == 'MIS':
+            w_filter.placeholder = 'Enter MIS code...'
+        else:
+            w_filter.placeholder = 'Enter filter...'
+
         if is_search:
             search_items = [
-                widgets.HTML("<div class='cr-lbl'>Find:</div>"), w_find,
-                widgets.HTML("<span class='cr-sub-lbl' style='margin-left:12px;'>Filter:</span>"), w_filter
+                widgets.HTML("<div class='cr-lbl'>Find:</div>"),
+                w_find,
+                widgets.HTML("<span class='cr-sub-lbl' style='margin-left:12px;'>Filter:</span>"),
+                w_filter
             ]
-            if w_find.value == 'MIS' and fu_mis is not None:
-                search_items.extend([fu_mis, lbl_mis_badge])
+            if is_search_mis and fu_mis is not None:
+                search_items.extend([
+                    widgets.HTML("<span class='cr-sub-lbl' style='margin-left:10px;'>{</span>"),
+                    fu_mis,
+                    lbl_mis_badge,
+                    widgets.HTML("<span class='cr-sub-lbl' style='margin-left:0;'>}</span>")
+                ])
             row_prod.children = search_items
             search_sort_row.layout.display = 'flex'
         else:
             row_prod.children = row_prod_controls
             search_sort_row.layout.display = 'none'
 
-        mis_files_row.layout.display = 'flex' if is_mis else 'none'
+        if is_mis:
+            mis_files_row.children = [
+                widgets.HTML("<div class='cr-lbl'>MIS / Trial:</div>"),
+                fu_mis,
+                lbl_mis_badge,
+                fu_trial,
+                lbl_trial_badge,
+                fu_p_trial,
+                lbl_p_trial_badge
+            ]
+            mis_files_row.layout.display = 'flex'
+        else:
+            mis_files_row.layout.display = 'none'
+
         show_p_trial = is_mis and is_more
         if fu_p_trial is not None:
             fu_p_trial.layout.display = 'inline-flex' if show_p_trial else 'none'
@@ -1386,17 +1761,139 @@ else:
             w_p2_from.value = None
             w_p2_to.value = None
 
-    w_more.observe(lambda c: sync_mis_and_prev_controls(), names='value')
-    w_find.observe(lambda c: sync_mis_and_prev_controls(), names='value')
-    w_sort.observe(lambda c: (summary_cards_out.clear_output() if c['new'] not in ('R_MIS', 'F_MIS') else None, sync_mis_and_prev_controls()), names='value')
+    def on_more_change(change):
+        sync_mis_and_prev_controls()
+
+    def on_find_change(change):
+        sync_mis_and_prev_controls()
+
+    def on_sort_change(change):
+        if change['new'] not in ('R_MIS', 'F_MIS'):
+            with summary_cards_out:
+                clear_output()
+        if change['new'] == 'SEARCH':
+            btn_download.layout.display = 'none'
+            w_search_sort.value = 'DATE'
+        sync_mis_and_prev_controls()
+
+    w_more.observe(on_more_change, names='value')
+    w_find.observe(on_find_change, names='value')
+    w_sort.observe(on_sort_change, names='value')
+
+    def render_html_table(divn, sort_label, headers, data_rows, totals, show_more):
+        if show_more:
+            top_banner = f"""
+            <tr class="r9">
+                <td style="text-align:left;">Report by {sort_label} | Divn: {divn}</td>
+                <td colspan="3" style="text-align:center;">Given Period</td>
+                <td></td>
+                <td colspan="3" style="text-align:center;">Prev Period</td>
+                <td></td>
+            </tr>
+            """
+            visible_indices = [0, 1, 2, 3, 4, 5, 6, 7, 8]
+        else:
+            top_banner = f"""
+            <tr class="r9">
+                <td style="text-align:left;">Report by {sort_label} | Divn: {divn}</td>
+                <td colspan="3" style="text-align:center;">Given Period</td>
+            </tr>
+            """
+            visible_indices = [0, 1, 2, 3]
+
+        header_cells = "".join(f"<th>{headers[i]}</th>" for i in visible_indices)
+
+        html = f"""
+        <table class="rpt-table">
+            {top_banner}
+            <tr class="r10">{header_cells}</tr>
+        """
+
+        for row in data_rows:
+            html += "<tr>"
+            for idx in visible_indices:
+                val = row[idx]
+                if idx == 0:
+                    html += f"<td><b>{val}</b></td>"
+                elif idx in [1, 2, 3, 5, 6, 7]:
+                    txt = fmt_inr(val, 2) if isinstance(val, (int, float)) else ""
+                    html += f"<td class='num'>{txt}</td>"
+                elif idx == 8 and show_more:
+                    if isinstance(val, (int, float)):
+                        cls = "num red" if val > 1.0 else "num"
+                        html += f"<td class='{cls}'>{val:.1f}%</td>"
+                    else:
+                        html += "<td></td>"
+                else:
+                    html += "<td></td>"
+            html += "</tr>"
+
+        html += "<tr class='tot'>"
+        for idx in visible_indices:
+            val = totals[idx]
+            if idx == 0:
+                html += f"<td>{val}</td>"
+            elif idx in [1, 2, 3, 5, 6, 7]:
+                txt = fmt_inr(val, 2) if isinstance(val, (int, float)) else ""
+                html += f"<td class='num'>{txt}</td>"
+            else:
+                html += "<td></td>"
+        html += "</tr></table>"
+        return html
+
+    def render_search_table(divn, find_by, search_label, p1_from, p1_to, matched, total_qty, total_val):
+        find_lbl = {'CC': 'Cost-Cen', 'MIS': 'Mis', 'ITEM': 'Item'}.get(find_by, find_by)
+        html = f"""
+        <table class="rpt-table">
+            <tr class="r9">
+                <td colspan="7" style="text-align:left;">
+                    =====Search=== | Divn: {divn} | Find: {find_lbl} ({search_label}) | {fmt_dd_mmm_yy(p1_from)} to {fmt_dd_mmm_yy(p1_to)} | Records: {len(matched)}
+                </td>
+            </tr>
+            <tr class="r10">
+                <th>Doc-no</th>
+                <th>Date</th>
+                <th>Item</th>
+                <th>Desc</th>
+                <th>Qty</th>
+                <th>Value</th>
+                <th>CC-Code</th>
+            </tr>
+        """
+
+        if not matched:
+            html += """
+            <tr>
+                <td colspan="7" style="text-align:center;color:#475569;">No matching records found.</td>
+            </tr>
+            """
+        else:
+            for r in matched:
+                html += f"""
+                <tr>
+                    <td><b>{r['doc_no']}</b></td>
+                    <td>{fmt_dd_mmm_yy(r['date'])}</td>
+                    <td>{r['item']}</td>
+                    <td>{r['desc']}</td>
+                    <td class="num">{fmt_inr(r['qty'], 2)}</td>
+                    <td class="num">{fmt_inr(r['value'], 2)}</td>
+                    <td>{r['cc']}</td>
+                </tr>
+                """
+
+        html += f"""
+            <tr class="tot">
+                <td colspan="4"><b>TOTAL</b></td>
+                <td class="num"><b>{fmt_inr(total_qty, 2)}</b></td>
+                <td class="num"><b>{fmt_inr(total_val, 2)}</b></td>
+                <td></td>
+            </tr>
+        </table>
+        """
+        return html
 
     def render_mis_summary_cards(s):
         if s.get('mode') == 'F_MIS':
-            tfd_info = f"{s.get('tfd_keys_matched', 0)}/{s.get('tfd_keys_loaded', 0)} codes" if s.get('tfd_used') else "Not uploaded"
-            p2_card = ""
-            if 'p2_services' in s:
-                p2_info = f" ({s.get('p2_tfd_keys_matched', 0)}/{s.get('p2_tfd_keys_loaded', 0)} codes)" if s.get('p2_tfd_used') else " (No P-TFD)"
-                p2_card = f"<div class='mis-sum-box'><div class='k'>Prev Services (P-TFD):</div><div class='v'>{fmt_inr(s['p2_services'], 2)}{p2_info}</div></div>"
             return f"""
             <div class="mis-sum-grid fmis-grid">
                 <div class="mis-sum-box hi"><div class="k">Materials:</div><div class="v">{fmt_inr(s['materials'], 2)}</div></div>
@@ -1405,141 +1902,194 @@ else:
                 <div class="mis-sum-box pton"><div class="k">Materials/Ton:</div><div class="v">{fmt_inr(s['mtrl_rate_per_ton'], 2)}</div></div>
                 <div class="mis-sum-box pton"><div class="k">Ser per Ton:</div><div class="v">{fmt_inr(s['ser_per_ton'], 2)}</div></div>
                 <div class="mis-sum-box hi"><div class="k">Total cost/Ton:</div><div class="v">{fmt_inr(s['total_cost_per_ton'], 2)}</div></div>
-                <div class="mis-sum-box"><div class="k">TFD Mapped:</div><div class="v">{tfd_info}</div></div>
-                {p2_card}
             </div>
             """
-        p2_card = ""
-        if 'p2_services' in s:
-            p2_info = f" ({s.get('p2_trial_keys_matched', 0)}/{s.get('p2_trial_keys_loaded', 0)} codes)" if s.get('p2_trial_used') else " (No P-TRMD)"
-            p2_card = f"<div class='mis-sum-box'><div class='k'>Prev Services (P-TRMD):</div><div class='v'>{fmt_inr(s['p2_services'], 2)}{p2_info}</div></div>"
+
         return f"""
         <div class="mis-sum-grid">
             <div class="mis-sum-box"><div class="k">Store Materials:</div><div class="v">{fmt_inr(s['store_materials'], 2)}</div></div>
             <div class="mis-sum-box"><div class="k">Coal Purchases:</div><div class="v">{fmt_inr(s['coal_purchases'], 2)}</div></div>
             <div class="mis-sum-box"><div class="k">Capital Purchases:</div><div class="v">{fmt_inr(s['capital_purchases'], 2)}</div></div>
             <div class="mis-sum-box hi"><div class="k">Total Materials:</div><div class="v">{fmt_inr(s['total_materials'], 2)}</div></div>
-            <div class="mis-sum-box"><div class="k">Services:</div><div class="v">{fmt_inr(s['services'], 2)}</div></div>
+            <div class="mis-sum-box"><div class="k">Services (incl Coal Frt):</div><div class="v">{fmt_inr(s['services'], 2)}</div></div>
             <div class="mis-sum-box hi"><div class="k">Total Purchase cost:</div><div class="v">{fmt_inr(s['total_purchase_cost'], 2)}</div></div>
             <div class="mis-sum-box pton"><div class="k">Mtrls(W/Rolls) Per Ton:</div><div class="v">{fmt_inr(s['mtrls_w_rolls_per_ton'], 2)}</div></div>
             <div class="mis-sum-box pton"><div class="k">Rolls per Ton:</div><div class="v">{fmt_inr(s['rolls_per_ton'], 2)}</div></div>
-            <div class="mis-sum-box pton"><div class="k">Total Cost per Ton:</div><div class="v">{fmt_inr(s['total_cost_per_ton'], 2)}</div></div>
-            {p2_card}
+            <div class="mis-sum-box pton"><div class="k">Coal/Ton (Excl Frt):</div><div class="v">{fmt_inr(s['coal_incl_frt_per_ton'], 2)}</div></div>
+            <div class="mis-sum-box pton"><div class="k">Coal-Freight/Ton:</div><div class="v">{fmt_inr(s['coal_frt_per_ton'], 2)}</div></div>
+            <div class="mis-sum-box pton"><div class="k">Coal (with Frt) per Ton:</div><div class="v">{fmt_inr(s['coal_with_frt_per_ton'], 2)}</div></div>
+            <div class="mis-sum-box pton"><div class="k">Services (excl Coal Frt) per Ton:</div><div class="v">{fmt_inr(s['services_excl_coal_frt_per_ton'], 2)}</div></div>
+            <div class="mis-sum-box pton"><div class="k">Capital cost per Ton:</div><div class="v">{fmt_inr(s['cap_pur_per_ton'], 2)}</div></div>
+            <div class="mis-sum-box pton"><div class="k">Cap Pur per Ton:</div><div class="v">{fmt_inr(s['cap_pur_per_ton'], 2)}</div></div>
+            <div class="mis-sum-box pton"><div class="k">Service per Ton (Incl Coal Frt):</div><div class="v">{fmt_inr(s['service_per_ton'], 2)}</div></div>
+            <div class="mis-sum-box hi"><div class="k">Total Cost per Ton:</div><div class="v">{fmt_inr(s['total_cost_per_ton'], 2)}</div></div>
         </div>
         """
 
     def render_unconsidered_table(unconsidered):
         if not unconsidered:
-            return "<table class='rpt-table'><tr class='uncons-hdr'><td colspan='7'>Unmapped / Unconsidered Items (0 records)</td></tr></table>"
+            return """
+            <table class="rpt-table">
+                <tr class="uncons-hdr">
+                    <td colspan="7" style="text-align:left;">Unmapped / Unconsidered Items (0 records)</td>
+                </tr>
+                <tr><td colspan="7" style="text-align:center;color:#475569;">All items in this period are mapped.</td></tr>
+            </table>
+            """
+
         tot_qty = sum(to_number(u[4]) for u in unconsidered)
         tot_val = sum(to_number(u[5]) for u in unconsidered)
-        rows_html = "".join(
-            f"<tr><td><b>{u[2]}</b></td><td>{u[0]}</td><td>{fmt_dd_mmm_yy(u[1])}</td><td>{u[3]}</td>"
-            f"<td class='num'>{fmt_inr(to_number(u[4]), 2)}</td><td class='num'>{fmt_inr(to_number(u[5]), 2)}</td><td>{u[6]}</td></tr>"
-            for u in unconsidered
-        )
-        return f"""
+
+        html = f"""
         <table class="rpt-table">
-            <tr class="uncons-hdr"><td colspan="7">Unmapped / Unconsidered Items ({len(unconsidered)} records)</td></tr>
-            <tr class="r10"><th>Item</th><th>Doc-No</th><th>Date</th><th>Desc</th><th>Qty</th><th>Value</th><th>Cost-Code</th></tr>
-            {rows_html}
-            <tr class="tot"><td colspan="4">TOTAL UNMAPPED</td><td class="num">{fmt_inr(tot_qty, 2)}</td><td class="num">{fmt_inr(tot_val, 2)}</td><td></td></tr>
+            <tr class="uncons-hdr">
+                <td colspan="7" style="text-align:left;">Unmapped / Unconsidered Items ({len(unconsidered)} records)</td>
+            </tr>
+            <tr class="r10">
+                <th>Item</th>
+                <th>Doc-No</th>
+                <th>Date</th>
+                <th>Desc</th>
+                <th>Qty</th>
+                <th>Value</th>
+                <th>Cost-Code</th>
+            </tr>
+        """
+
+        for u in unconsidered:
+            doc_no, dt_val, item_cd, desc_txt, q_v, v_v, cc_cd = u
+            html += f"""
+            <tr>
+                <td><b>{item_cd}</b></td>
+                <td>{doc_no}</td>
+                <td>{fmt_dd_mmm_yy(dt_val)}</td>
+                <td>{desc_txt}</td>
+                <td class="num">{fmt_inr(to_number(q_v), 2)}</td>
+                <td class="num">{fmt_inr(to_number(v_v), 2)}</td>
+                <td>{cc_cd}</td>
+            </tr>
+            """
+
+        html += f"""
+            <tr class="tot">
+                <td colspan="4">TOTAL UNMAPPED</td>
+                <td class="num">{fmt_inr(tot_qty, 2)}</td>
+                <td class="num">{fmt_inr(tot_val, 2)}</td>
+                <td></td>
+            </tr>
         </table>
         """
+        return html
 
     def render_mis_table(divn, sort_by, preview_rows, unconsidered, show_more=False):
         mode_lbl = "R-Mis" if sort_by == 'R_MIS' else "F-Mis"
-        cols = 8 if show_more else 5
-        headers_html = (
-            "<th>Link</th><th>Particulars</th><th>Qty</th><th>Value</th><th>Rate/Ton</th><th>P-Value</th><th>P-Rate/Ton</th><th>Diff</th>"
-            if show_more else
-            "<th>Link</th><th>Particulars</th><th>Qty</th><th>Value</th><th>Rate/Ton</th>"
-        )
-        body = []
+        if show_more:
+            cols = 8
+            headers_html = """
+                <th>Link</th>
+                <th>Particulars</th>
+                <th>Qty</th>
+                <th>Value</th>
+                <th>Rate/Ton</th>
+                <th>P-Value</th>
+                <th>P-Rate/Ton</th>
+                <th>Diff</th>
+            """
+        else:
+            cols = 5
+            headers_html = """
+                <th>Link</th>
+                <th>Particulars</th>
+                <th>Qty</th>
+                <th>Value</th>
+                <th>Rate/Ton</th>
+            """
+
+        html = f"""
+        <table class="rpt-table">
+            <tr class="r9">
+                <td colspan="{cols}" style="text-align:left;">{mode_lbl} List Summary | Divn: {divn}</td>
+            </tr>
+            <tr class="r10">{headers_html}</tr>
+        """
+
         for r in preview_rows:
             if sort_by == 'R_MIS' and normalize(r.get('link')) == 'CHK' and normalize(r.get('particulars')) == 'ITEM':
                 continue
-            if r.get('is_heading'):
-                body.append(f"<tr class='hdr-row'><td></td><td><b>{r['particulars']}</b></td>" + "".join("<td></td>" for _ in range(cols - 2)) + "</tr>")
-                continue
-            tr_cls = " class='sub-row'" if r['is_sub'] else ""
-            q_s = fmt_inr(r['qty'], 2) if isinstance(r['qty'], (int, float)) else ""
-            v_s = fmt_inr(r['val'], 2) if isinstance(r['val'], (int, float)) else ""
-            r_s = fmt_inr(r['rate'], 2) if isinstance(r['rate'], (int, float)) else ""
-            if show_more:
-                pv_s = fmt_inr(r['p_val'], 2) if isinstance(r['p_val'], (int, float)) else ""
-                pr_s = fmt_inr(r['p_rate'], 2) if isinstance(r['p_rate'], (int, float)) else ""
-                diff_cls = "num red" if (isinstance(r['diff'], (int, float)) and r['diff'] > 1.0) else "num"
-                diff_s = fmt_inr(r['diff'], 2) if isinstance(r['diff'], (int, float)) else ""
-                body.append(f"<tr{tr_cls}><td>{r['link']}</td><td>{r['particulars']}</td><td class='num'>{q_s}</td><td class='num'>{v_s}</td><td class='num'>{r_s}</td><td class='num'>{pv_s}</td><td class='num'>{pr_s}</td><td class='{diff_cls}'>{diff_s}</td></tr>")
+
+            is_heading = r.get('is_heading', False)
+            if is_heading:
+                tr_cls = " class='hdr-row'"
+                q_str = ""
+                v_str = ""
+                r_str = ""
+                pv_str = ""
+                pr_str = ""
+                diff_str = ""
+                diff_cls = "num"
+                part_html = f"<b>{r['particulars']}</b>"
             else:
-                body.append(f"<tr{tr_cls}><td>{r['link']}</td><td>{r['particulars']}</td><td class='num'>{q_s}</td><td class='num'>{v_s}</td><td class='num'>{r_s}</td></tr>")
-        return f"""
-        <table class="rpt-table">
-            <tr class="r9"><td colspan="{cols}">{mode_lbl} List Summary | Divn: {divn}</td></tr>
-            <tr class="r10">{headers_html}</tr>
-            {''.join(body)}
-        </table>
-        {render_unconsidered_table(unconsidered)}
-        """
-
-    def render_html_table(divn, sort_label, headers, data_rows, totals, show_more):
-        visible_indices = [0, 1, 2, 3, 4, 5, 6, 7, 8] if show_more else [0, 1, 2, 3]
-        top_banner = (
-            f"<tr class='r9'><td>Report by {sort_label} | Divn: {divn}</td><td colspan='3' style='text-align:center;'>Given Period</td><td></td><td colspan='3' style='text-align:center;'>Prev Period</td><td></td></tr>"
-            if show_more else
-            f"<tr class='r9'><td>Report by {sort_label} | Divn: {divn}</td><td colspan='3' style='text-align:center;'>Given Period</td></tr>"
-        )
-        hdr = "".join(f"<th>{headers[i]}</th>" for i in visible_indices)
-        rows_html = []
-        for row in data_rows:
-            cells = []
-            for idx in visible_indices:
-                val = row[idx]
-                if idx == 0:
-                    cells.append(f"<td><b>{val}</b></td>")
-                elif idx in [1, 2, 3, 5, 6, 7]:
-                    cells.append(f"<td class='num'>{fmt_inr(val, 2) if isinstance(val, (int, float)) else ''}</td>")
-                elif idx == 8 and show_more:
-                    cls = "num red" if (isinstance(val, (int, float)) and val > 1.0) else "num"
-                    cells.append(f"<td class='{cls}'>{f'{val:.1f}%' if isinstance(val, (int, float)) else ''}</td>")
+                tr_cls = " class='sub-row'" if r['is_sub'] else ""
+                q_str = fmt_inr(r['qty'], 2) if isinstance(r['qty'], (int, float)) else ""
+                v_str = fmt_inr(r['val'], 2) if isinstance(r['val'], (int, float)) else ""
+                r_str = fmt_inr(r['rate'], 2) if isinstance(r['rate'], (int, float)) else ""
+                pv_str = fmt_inr(r['p_val'], 2) if isinstance(r['p_val'], (int, float)) else ""
+                pr_str = fmt_inr(r['p_rate'], 2) if isinstance(r['p_rate'], (int, float)) else ""
+                if isinstance(r['diff'], (int, float)):
+                    diff_cls = "num red" if r['diff'] > 1.0 else "num"
+                    diff_str = fmt_inr(r['diff'], 2)
                 else:
-                    cells.append("<td></td>")
-            rows_html.append(f"<tr>{''.join(cells)}</tr>")
-        tot_cells = [f"<td>{totals[0]}</td>"] + [
-            f"<td class='num'>{fmt_inr(totals[i], 2) if isinstance(totals[i], (int, float)) else ''}</td>"
-            for i in visible_indices[1:]
-        ]
-        return f"<table class='rpt-table'>{top_banner}<tr class='r10'>{hdr}</tr>{''.join(rows_html)}<tr class='tot'>{''.join(tot_cells)}</tr></table>"
+                    diff_cls = "num"
+                    diff_str = ""
+                part_html = r['particulars']
 
-    def render_search_table(divn, find_by, search_label, p1_from, p1_to, matched, total_qty, total_val):
-        find_lbl = {'CC': 'Cost-Cen', 'MIS': 'Mis', 'ITEM': 'Item'}.get(find_by, find_by)
-        rows_html = "".join(
-            f"<tr><td><b>{r['doc_no']}</b></td><td>{fmt_dd_mmm_yy(r['date'])}</td><td>{r['item']}</td><td>{r['desc']}</td>"
-            f"<td class='num'>{fmt_inr(r['qty'], 2)}</td><td class='num'>{fmt_inr(r['value'], 2)}</td><td>{r['cc']}</td></tr>"
-            for r in matched
-        ) or "<tr><td colspan='7' style='text-align:center;'>No matching records found.</td></tr>"
-        return f"""
-        <table class='rpt-table'>
-            <tr class='r9'><td colspan='7'>=====Search=== | Divn: {divn} | Find: {find_lbl} ({search_label}) | {fmt_dd_mmm_yy(p1_from)} to {fmt_dd_mmm_yy(p1_to)} | Records: {len(matched)}</td></tr>
-            <tr class='r10'><th>Doc-no</th><th>Date</th><th>Item</th><th>Desc</th><th>Qty</th><th>Value</th><th>CC-Code</th></tr>
-            {rows_html}
-            <tr class='tot'><td colspan='4'><b>TOTAL</b></td><td class='num'><b>{fmt_inr(total_qty, 2)}</b></td><td class='num'><b>{fmt_inr(total_val, 2)}</b></td><td></td></tr>
-        </table>
-        """
+            if show_more:
+                html += f"""
+                <tr{tr_cls}>
+                    <td>{r['link']}</td>
+                    <td>{part_html}</td>
+                    <td class="num">{q_str}</td>
+                    <td class="num">{v_str}</td>
+                    <td class="num">{r_str}</td>
+                    <td class="num">{pv_str}</td>
+                    <td class="num">{pr_str}</td>
+                    <td class="{diff_cls}">{diff_str}</td>
+                </tr>
+                """
+            else:
+                html += f"""
+                <tr{tr_cls}>
+                    <td>{r['link']}</td>
+                    <td>{part_html}</td>
+                    <td class="num">{q_str}</td>
+                    <td class="num">{v_str}</td>
+                    <td class="num">{r_str}</td>
+                </tr>
+                """
+        html += "</table>"
+        html += render_unconsidered_table(unconsidered)
+        return html
 
     def wipe_all_output():
         global latest_report_bytes
         latest_report_bytes = None
         btn_download.layout.display = 'none'
-        for area in (dl_area, summary_cards_out, table_out, out_area):
-            with area:
-                clear_output()
+        with dl_area:
+            clear_output()
+        with summary_cards_out:
+            clear_output()
+        with table_out:
+            clear_output()
+        with out_area:
+            clear_output()
+
+    def reset_uploaded_mis_files():
+        build_mis_file_controls()
+        sync_mis_and_prev_controls()
 
     def on_refresh_clicked(b):
         wipe_all_output()
-        build_mis_file_controls()
-        sync_mis_and_prev_controls()
+        reset_uploaded_mis_files()
 
     def on_close_clicked(b):
         global EXCEL_BYTES, latest_report_bytes
@@ -1548,24 +2098,49 @@ else:
         wipe_all_output()
         app_root.layout.display = 'none'
         with out_area:
-            display(HTML("<div class='code-running' style='background:#fef2f2;border-left-color:#dc2626;color:#991b1b;'>Session closed.</div>"))
+            clear_output()
+            display(HTML("""
+            <div class="code-running" style="background:#fef2f2;border-left-color:#dc2626;color:#991b1b;">
+                Session closed. Exiting...
+            </div>
+            <script>
+                try { window.open('', '_self', ''); window.close(); } catch (e) {}
+                setTimeout(function() {
+                    try { window.top.location.replace('about:blank'); }
+                    catch (e) { window.location.replace('about:blank'); }
+                }, 150);
+            </script>
+            """))
 
     def on_submit_clicked(b):
         global latest_report_bytes, latest_report_filename
-        btn_submit.disabled = btn_refresh.disabled = btn_close.disabled = True
+        btn_submit.disabled = True
+        btn_refresh.disabled = True
+        btn_close.disabled = True
         wipe_all_output()
+
         with out_area:
+            clear_output()
             display(HTML("<div class='code-running'>Code Running</div>"))
+
         try:
-            divn, sort_by = w_divn.value, w_sort.value
+            divn = w_divn.value
+            sort_by = w_sort.value
             p1_f, p1_t = w_p1_from.value, w_p1_to.value
+
             if sort_by == 'SEARCH':
                 mis_bytes, _ = extract_upload_bytes(fu_mis)
-                matched, total_qty, total_val, search_label = run_search_report(divn, w_find.value, w_filter.value, p1_f, p1_t, mis_bytes=mis_bytes, sort_mode=w_search_sort.value)
+                matched, total_qty, total_val, search_label = run_search_report(
+                    divn, w_find.value, w_filter.value, p1_f, p1_t,
+                    mis_bytes=mis_bytes, sort_mode=w_search_sort.value
+                )
                 with out_area:
                     clear_output()
                 with table_out:
-                    display(HTML(render_search_table(divn, w_find.value, search_label, p1_f, p1_t, matched, total_qty, total_val)))
+                    clear_output()
+                    display(HTML(render_search_table(
+                        divn, w_find.value, search_label, p1_f, p1_t, matched, total_qty, total_val
+                    )))
                 return
 
             validate_mis_divn_match(divn, sort_by)
@@ -1583,28 +2158,41 @@ else:
                     show_more=show_more, p2_from=p2_f, p2_to=p2_t, p2_prod=p2_prod, p_trial_bytes=p_trial_bytes,
                     mis_name=mis_name or '', trial_name=trial_name or '', p_trial_name=p_trial_name or ''
                 )
-                latest_report_bytes, latest_report_filename = rep_bytes, rep_name
+                latest_report_bytes = rep_bytes
+                latest_report_filename = rep_name
                 btn_download.layout.display = 'inline-flex'
+
                 with out_area:
                     clear_output()
                 with summary_cards_out:
+                    clear_output()
                     display(HTML(render_mis_summary_cards(summary_data)))
                 with table_out:
+                    clear_output()
                     display(HTML(render_mis_table(divn, sort_by, preview_rows, unconsidered, show_more=show_more)))
             else:
-                data_rows, totals, headers, sort_label, rep_bytes, rep_name = run_report(divn, sort_by, p1_f, p1_t, prod, show_more, p2_f, p2_t, p2_prod=p2_prod)
-                latest_report_bytes, latest_report_filename = rep_bytes, rep_name
+                data_rows, totals, headers, sort_label, rep_bytes, rep_name = run_report(
+                    divn, sort_by, p1_f, p1_t, prod, show_more, p2_f, p2_t, p2_prod=p2_prod
+                )
+                latest_report_bytes = rep_bytes
+                latest_report_filename = rep_name
                 btn_download.layout.display = 'inline-flex'
+
                 with out_area:
                     clear_output()
                 with table_out:
+                    clear_output()
                     display(HTML(render_html_table(divn, sort_label, headers, data_rows, totals, show_more)))
         except Exception as e:
+            latest_report_bytes = None
+            btn_download.layout.display = 'none'
             with out_area:
                 clear_output()
-                display(HTML(f"<p style='color:#dc2626;margin-top:12px;'><b>Error:</b> {e}</p>"))
+                display(HTML(f"<p style='color:#dc2626;margin-top:12px;font-family:Segoe UI,Arial;'><b>Error:</b> {e}</p>"))
         finally:
-            btn_submit.disabled = btn_refresh.disabled = btn_close.disabled = False
+            btn_submit.disabled = False
+            btn_refresh.disabled = False
+            btn_close.disabled = False
 
     def on_download_clicked(b):
         if not latest_report_bytes:
@@ -1612,7 +2200,15 @@ else:
         with dl_area:
             clear_output()
             b64 = base64.b64encode(latest_report_bytes).decode("ascii")
-            display(HTML(f"<a id='auto_dl_link' href='data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,{b64}' download='{latest_report_filename}' style='display:none;'>Download</a><script>document.getElementById('auto_dl_link').click();</script>"))
+            display(HTML(f"""
+            <a id="auto_dl_link"
+               href="data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,{b64}"
+               download="{latest_report_filename}"
+               style="display:none;">Download</a>
+            <script>
+                document.getElementById("auto_dl_link").click();
+            </script>
+            """))
 
     btn_submit.on_click(on_submit_clicked)
     btn_refresh.on_click(on_refresh_clicked)
@@ -1621,12 +2217,25 @@ else:
 
     form_container = widgets.VBox([
         widgets.HTML("<div class='cr-header'>MIS-Report : Jairaj Ispat Ltd</div>"),
-        row_divn, row_sort, mis_files_row, row_dates, row_prod, search_sort_row, prev_period_row,
+        row_divn,
+        row_sort,
+        mis_files_row,
+        row_dates,
+        row_prod,
+        search_sort_row,
+        prev_period_row,
         widgets.HBox([btn_submit, btn_refresh, btn_close, btn_download], layout=widgets.Layout(align_items='center', margin='14px 0 4px 108px')),
         dl_area
     ])
     form_container.add_class('cr-card')
 
     sync_mis_and_prev_controls()
-    app_root = widgets.VBox([form_container, summary_cards_out, table_out])
-    display(widgets.VBox([app_root, out_area]))
+    app_root = widgets.VBox([
+        form_container,
+        summary_cards_out,
+        table_out
+    ])
+    display(widgets.VBox([
+        app_root,
+        out_area
+    ]))
