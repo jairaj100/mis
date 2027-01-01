@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Add code to RMis or FMis</title>
+<style>
+:root{color-scheme:light dark}
+body{font:16px/1.5 "Segoe UI",system-ui,sans-serif;max-width:26rem;margin:2rem auto;padding:0 1rem}
+h1{font-size:1.4rem;border-bottom:4px solid #217346;padding-bottom:.3rem}
+label{display:block;margin:.8rem 0;font-weight:600}
+input{display:block;box-sizing:border-box;width:100%;font:inherit;padding:.5rem;margin-top:.2rem}
+button{font:inherit;font-weight:600;background:#217346;color:#fff;border:0;padding:.6rem 1.6rem;cursor:pointer}
+button:disabled{opacity:.5}
+fieldset label{display:inline-block;margin:0 1.5rem 0 0}
+fieldset input{display:inline;width:auto}
+#msg{white-space:pre-wrap;margin-top:1rem}
+</style>
+</head>
+<body>
+<h1>Add code to Excel</h1>
+<form id="f">
+  <label>GitHub token <input id="token" type="password" autocomplete="new-password" required></label>
+  <fieldset><legend>File</legend>
+    <label><input type="radio" name="file" value="RMis.xlsx" required> RMis</label>
+    <label><input type="radio" name="file" value="FMis.xlsx"> FMis</label>
+  </fieldset>
+  <label>Link <input id="link" placeholder="K20" required></label>
+  <label>Code <input id="code" placeholder="P007-345" required></label>
+  <button id="btn">Submit</button>
+</form>
+<div id="msg" role="status"></div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+<script>
+const OWNER = "jairaj100", REPO = "mis", BRANCH = "main";
+const SHEET = "List", FIRST = 7, LAST = 205;
+const BASE = `https://api.github.com/repos/${OWNER}/${REPO}/contents/`;
+const $ = id => document.getElementById(id);
+const split = s => s.split(/[;,]/).map(x => x.trim()).filter(Boolean);
+
+// The token is never stored. This removes one saved by an earlier version.
+try { localStorage.removeItem("ghToken"); } catch (e) {}
+
+async function github(url, options = {}) {
+  const res = await fetch(url, { ...options, cache: "no-store", headers: {
+    Authorization: "Bearer " + $("token").value.trim(),
+    Accept: "application/vnd.github+json" } });
+  const data = await res.json();
+  if (!res.ok) throw new Error(`GitHub ${res.status}: ${data.message}`);
+  return data;
+}
+
+$("f").addEventListener("submit", async ev => {
+  ev.preventDefault();
+  const link = $("link").value.trim().toUpperCase();
+  const code = $("code").value.trim();
+  const say = t => $("msg").textContent = t;
+  const name = document.querySelector('input[name="file"]:checked').value;
+  const API = BASE + name;
+  $("btn").disabled = true;
+  try {
+    if (!/^[A-Za-z0-9_]+$/.test($("token").value.trim()))
+      throw new Error("The GitHub token box has wrong characters. Clear it and paste only the token (it starts with github_pat_).");
+    if (!/^K\d+$/.test(link)) throw new Error("Link must look like K20.");
+    if (!code || /[;,]/.test(code)) throw new Error("Enter one code at a time.");
+    say(`Reading ${name}...`);
+    const file = await github(`${API}?ref=${BRANCH}`);
+    const bytes = Uint8Array.from(atob(file.content.replace(/\s/g, "")), c => c.charCodeAt(0));
+    const wb = new ExcelJS.Workbook();
+    await wb.xlsx.load(bytes.buffer);
+    const ws = wb.getWorksheet(SHEET);
+    if (!ws) throw new Error(`Sheet "${SHEET}" not found.`);
+
+    let found = 0;
+    const done = [];
+    for (let r = FIRST; r <= LAST; r++) {
+      const links = split(ws.getCell("A" + r).text.toUpperCase());
+      if (!links.includes(link)) continue;   // exact match: K2 never matches K20
+      found++;
+      const cell = ws.getCell("C" + r);
+      const codes = split(cell.text);
+      if (codes.includes(code)) continue;
+      cell.value = [...codes, code].join(";");
+      done.push(`C${r}: ${cell.value}`);
+    }
+    if (!found) throw new Error(`${link} not found in A${FIRST}:A${LAST}.`);
+    if (!done.length) { say(`${code} is already there for ${link} in ${name}. Nothing changed.`); return; }
+
+    say("Saving...");
+    const out = new Uint8Array(await wb.xlsx.writeBuffer());
+    let bin = "";
+    out.forEach(b => bin += String.fromCharCode(b));
+    await github(API, { method: "PUT", body: JSON.stringify({
+      message: `Add ${code} to ${link}`, content: btoa(bin), sha: file.sha, branch: BRANCH }) });
+    say(`Saved to ${name}.\n` + done.join("\n"));
+    $("code").value = "";
+  } catch (err) {
+    say(err.message);
+  } finally {
+    $("token").value = "";
+    $("btn").disabled = false;
+  }
+});
+</script>
+</body>
+</html>
