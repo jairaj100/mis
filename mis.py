@@ -1913,6 +1913,7 @@ else:
             <div class="mis-sum-box"><div class="k">Coal Purchases:</div><div class="v">{fmt_inr(s['coal_purchases'], 2)}</div></div>
             <div class="mis-sum-box"><div class="k">Capital Purchases:</div><div class="v">{fmt_inr(s['capital_purchases'], 2)}</div></div>
             <div class="mis-sum-box hi"><div class="k">Total Materials:</div><div class="v">{fmt_inr(s['total_materials'], 2)}</div></div>
+            <div class="mis-sum-box"><div class="k">Services (incl Coal Frt):</div><div class="v">{fmt_inr(s['services'], 2)}</div></div>
             <div class="mis-sum-box hi"><div class="k">Total Purchase cost:</div><div class="v">{fmt_inr(s['total_purchase_cost'], 2)}</div></div>
             <div class="mis-sum-box pton"><div class="k">Mtrls(W/Rolls) Per Ton:</div><div class="v">{fmt_inr(s['mtrls_w_rolls_per_ton'], 2)}</div></div>
             <div class="mis-sum-box pton"><div class="k">Rolls per Ton:</div><div class="v">{fmt_inr(s['rolls_per_ton'], 2)}</div></div>
