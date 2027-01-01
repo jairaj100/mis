@@ -1491,7 +1491,7 @@ else:
     """))
 
     w_divn = widgets.RadioButtons(
-        options=['FD', 'RMD', 'BELLARY'],
+        options=['FD', 'RMD', 'BELLARY' , 'KURNOOL'],
         value='RMD',
         layout=widgets.Layout(width='auto')
     )
